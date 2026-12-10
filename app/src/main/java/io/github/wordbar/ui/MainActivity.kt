@@ -1,13 +1,29 @@
 package io.github.wordbar.ui
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import io.github.wordbar.WordBarApplication
 import io.github.wordbar.model.VirtualDictKeys
 import io.github.wordbar.overlay.OverlayWordService
@@ -15,6 +31,8 @@ import io.github.wordbar.system.PermissionHelper
 import io.github.wordbar.ui.navigation.MainNavHost
 import io.github.wordbar.ui.navigation.MainTab
 import io.github.wordbar.ui.theme.WordBarTheme
+import io.github.wordbar.widget.WordBarCardWidgetReceiver
+import io.github.wordbar.widget.WordBarCompactWidgetReceiver
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -28,16 +46,68 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val settings by container.coordinator.settings.collectAsState()
+            var showPinDialog by remember { mutableStateOf(false) }
+
             LaunchedEffect(Unit) {
                 container.coordinator.ensureInitialized()
             }
+
             WordBarTheme(themePreset = settings.themePreset) {
                 MainNavHost(
                     container = container,
                     startRoute = startRoute,
-                    onPinWidgetClick = null, // Wired to AppWidgetManager.requestPinAppWidget in M4
+                    onPinWidgetClick = { showPinDialog = true },
                 )
+
+                if (showPinDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showPinDialog = false },
+                        title = { Text("添加主屏桌面小组件") },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("选择小组件尺寸，添加后与悬浮条实时同步词条和学习进度：")
+                                OutlinedButton(
+                                    onClick = {
+                                        showPinDialog = false
+                                        requestPinWidget(WordBarCompactWidgetReceiver::class.java)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("4×1 紧凑词条（致敬桌面悬浮条）")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        showPinDialog = false
+                                        requestPinWidget(WordBarCardWidgetReceiver::class.java)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("4×2 标准卡片（含音标、释义与例句）")
+                                }
+                            }
+                        },
+                        confirmButton = {},
+                        dismissButton = {
+                            TextButton(onClick = { showPinDialog = false }) { Text("关闭") }
+                        },
+                    )
+                }
             }
+        }
+    }
+
+    private fun requestPinWidget(receiverClass: Class<*>) {
+        val manager = AppWidgetManager.getInstance(this)
+        if (!manager.isRequestPinAppWidgetSupported) {
+            Toast.makeText(this, "当前桌面不支持快捷添加，请长按手机桌面手动添加「桌面背单词」小组件", Toast.LENGTH_LONG).show()
+            return
+        }
+        val provider = ComponentName(this, receiverClass)
+        val ok = manager.requestPinAppWidget(provider, null, null)
+        if (!ok) {
+            Toast.makeText(this, "请长按手机桌面空白处 → 小组件 → 添加「桌面背单词」", Toast.LENGTH_LONG).show()
         }
     }
 

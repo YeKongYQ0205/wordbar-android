@@ -10,7 +10,10 @@ import io.github.wordbar.data.user.UserDatabase
 import io.github.wordbar.engine.AndroidSpeechEngine
 import io.github.wordbar.engine.DefaultWordPlaybackCoordinator
 import io.github.wordbar.engine.StudyQueueEngine
+import io.github.wordbar.engine.WidgetSyncBridge
 import io.github.wordbar.engine.WordPlaybackCoordinator
+import io.github.wordbar.widget.DebouncedWidgetSyncBridge
+import io.github.wordbar.widget.GlanceWidgetSyncHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,12 +42,21 @@ class AppContainer(context: Context) {
         StudyQueueEngine()
     }
 
+    val widgetSyncBridge: WidgetSyncBridge by lazy {
+        DebouncedWidgetSyncBridge(
+            scope = appScope,
+            debounceMs = 150L,
+            performSync = { GlanceWidgetSyncHelper.syncAllIfPresent(appContext) },
+        )
+    }
+
     val coordinatorImpl: DefaultWordPlaybackCoordinator by lazy {
         DefaultWordPlaybackCoordinator(
             repository = wordRepository,
             settingsRepository = settingsRepository,
             queueEngine = queueEngine,
             speechEngine = speechEngine,
+            widgetSyncBridge = widgetSyncBridge,
         )
     }
 
