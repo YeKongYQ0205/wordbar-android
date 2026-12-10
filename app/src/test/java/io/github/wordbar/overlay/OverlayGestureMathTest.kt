@@ -1,0 +1,141 @@
+package io.github.wordbar.overlay
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OverlayGestureMathTest {
+
+    @Test
+    fun smallMovementClassifiesAsTap() {
+        val outcome = OverlayGeometry.classifyPointerRelease(
+            dxPx = 5f,
+            dyPx = -4f,
+            durationMs = 110L,
+            touchSlopPx = 16f,
+            swipeThresholdPx = 120f,
+            wasDragging = false,
+        )
+        assertEquals(GestureOutcome.TAP, outcome)
+    }
+
+    @Test
+    fun fastHorizontalSwipesClassifyAsNextAndPrev() {
+        val next = OverlayGeometry.classifyPointerRelease(
+            dxPx = -150f,
+            dyPx = 18f,
+            durationMs = 160L,
+            touchSlopPx = 16f,
+            swipeThresholdPx = 120f,
+            wasDragging = false,
+        )
+        assertEquals(GestureOutcome.SWIPE_NEXT, next)
+
+        val prev = OverlayGeometry.classifyPointerRelease(
+            dxPx = 160f,
+            dyPx = -12f,
+            durationMs = 140L,
+            touchSlopPx = 16f,
+            swipeThresholdPx = 120f,
+            wasDragging = false,
+        )
+        assertEquals(GestureOutcome.SWIPE_PREV, prev)
+    }
+
+    @Test
+    fun verticalMovementOrDragHandleEntersDragMode() {
+        assertTrue(
+            OverlayGeometry.shouldEnterDrag(
+                dxPx = 6f,
+                dyPx = 30f,
+                elapsedMs = 80L,
+                touchSlopPx = 16f,
+                startedOnHandle = false,
+            ),
+        )
+        assertTrue(
+            OverlayGeometry.shouldEnterDrag(
+                dxPx = 25f,
+                dyPx = 2f,
+                elapsedMs = 50L,
+                touchSlopPx = 16f,
+                startedOnHandle = true,
+            ),
+        )
+        assertFalse(
+            OverlayGeometry.shouldEnterDrag(
+                dxPx = 60f,
+                dyPx = 5f,
+                elapsedMs = 90L,
+                touchSlopPx = 16f,
+                startedOnHandle = false,
+            ),
+        )
+    }
+
+    @Test
+    fun edgeDockDetectsLeftRightAndCenterCorrectly() {
+        assertEquals(
+            DockSide.LEFT,
+            OverlayGeometry.detectEdgeDock(windowX = 10, windowWidth = 800, screenWidth = 1080, edgeThresholdPx = 48),
+        )
+        assertEquals(
+            DockSide.RIGHT,
+            OverlayGeometry.detectEdgeDock(windowX = 260, windowWidth = 800, screenWidth = 1080, edgeThresholdPx = 48),
+        )
+        assertNull(
+            OverlayGeometry.detectEdgeDock(windowX = 140, windowWidth = 800, screenWidth = 1080, edgeThresholdPx = 48),
+        )
+    }
+
+    @Test
+    fun clampBoundsKeepsOverlayInsideSafeArea() {
+        val (x1, y1) = OverlayGeometry.clampBounds(
+            x = -200,
+            y = -50,
+            windowWidth = 800,
+            windowHeight = 120,
+            safeLeft = 0,
+            safeTop = 96,
+            safeRight = 1080,
+            safeBottom = 2280,
+        )
+        assertEquals(0, x1)
+        assertEquals(96, y1)
+
+        val (x2, y2) = OverlayGeometry.clampBounds(
+            x = 900,
+            y = 2500,
+            windowWidth = 800,
+            windowHeight = 120,
+            safeLeft = 0,
+            safeTop = 96,
+            safeRight = 1080,
+            safeBottom = 2280,
+        )
+        assertEquals(280, x2)
+        assertEquals(2160, y2)
+    }
+
+    @Test
+    fun cardExpandsUpwardWhenBarNearBottom() {
+        assertFalse(
+            OverlayGeometry.shouldExpandUpward(
+                barTopY = 200,
+                barHeight = 120,
+                estimatedCardHeight = 760,
+                safeBottom = 2280,
+            ),
+        )
+        assertTrue(
+            OverlayGeometry.shouldExpandUpward(
+                barTopY = 1700,
+                barHeight = 120,
+                estimatedCardHeight = 760,
+                safeBottom = 2280,
+            ),
+        )
+    }
+}

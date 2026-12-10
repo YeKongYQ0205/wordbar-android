@@ -1,0 +1,88 @@
+package io.github.wordbar.overlay
+
+import kotlin.math.abs
+import kotlin.math.hypot
+
+enum class DockSide {
+    LEFT,
+    RIGHT,
+}
+
+enum class GestureOutcome {
+    TAP,
+    SWIPE_NEXT,
+    SWIPE_PREV,
+    DRAG_END,
+}
+
+object OverlayGeometry {
+
+    fun shouldEnterDrag(
+        dxPx: Float,
+        dyPx: Float,
+        elapsedMs: Long,
+        touchSlopPx: Float,
+        startedOnHandle: Boolean,
+    ): Boolean {
+        val dist = hypot(dxPx.toDouble(), dyPx.toDouble()).toFloat()
+        if (dist <= touchSlopPx) return false
+        if (startedOnHandle) return true
+        val fastHorizontalSwipeCandidate = abs(dxPx) > abs(dyPx) * 1.8f && elapsedMs < 220L
+        return !fastHorizontalSwipeCandidate
+    }
+
+    fun classifyPointerRelease(
+        dxPx: Float,
+        dyPx: Float,
+        durationMs: Long,
+        touchSlopPx: Float,
+        swipeThresholdPx: Float,
+        wasDragging: Boolean,
+    ): GestureOutcome {
+        if (wasDragging) return GestureOutcome.DRAG_END
+        val dist = hypot(dxPx.toDouble(), dyPx.toDouble()).toFloat()
+        if (dist <= touchSlopPx) return GestureOutcome.TAP
+        if (abs(dxPx) >= swipeThresholdPx && abs(dxPx) > abs(dyPx) * 1.6f && durationMs < 450L) {
+            return if (dxPx < 0f) GestureOutcome.SWIPE_NEXT else GestureOutcome.SWIPE_PREV
+        }
+        return GestureOutcome.DRAG_END
+    }
+
+    fun detectEdgeDock(
+        windowX: Int,
+        windowWidth: Int,
+        screenWidth: Int,
+        edgeThresholdPx: Int,
+    ): DockSide? {
+        if (screenWidth <= 0) return null
+        if (windowX <= edgeThresholdPx) return DockSide.LEFT
+        val rightGap = screenWidth - (windowX + windowWidth)
+        if (rightGap <= edgeThresholdPx) return DockSide.RIGHT
+        return null
+    }
+
+    fun clampBounds(
+        x: Int,
+        y: Int,
+        windowWidth: Int,
+        windowHeight: Int,
+        safeLeft: Int,
+        safeTop: Int,
+        safeRight: Int,
+        safeBottom: Int,
+    ): Pair<Int, Int> {
+        val maxX = (safeRight - windowWidth).coerceAtLeast(safeLeft)
+        val maxY = (safeBottom - windowHeight).coerceAtLeast(safeTop)
+        return Pair(x.coerceIn(safeLeft, maxX), y.coerceIn(safeTop, maxY))
+    }
+
+    fun shouldExpandUpward(
+        barTopY: Int,
+        barHeight: Int,
+        estimatedCardHeight: Int,
+        safeBottom: Int,
+    ): Boolean {
+        val spaceBelow = safeBottom - (barTopY + barHeight)
+        return spaceBelow < estimatedCardHeight
+    }
+}
