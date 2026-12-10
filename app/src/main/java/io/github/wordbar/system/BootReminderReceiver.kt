@@ -3,6 +3,7 @@ package io.github.wordbar.system
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.provider.Settings
 import io.github.wordbar.WordBarApplication
 import io.github.wordbar.overlay.OverlayWordService
 import kotlinx.coroutines.CoroutineScope
@@ -21,9 +22,9 @@ class BootReminderReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val settings = app.container.settingsRepository.getCurrent()
-                if (settings.bootReminder) {
+                if (settings.bootReminder && Settings.canDrawOverlays(context.applicationContext)) {
                     // Android 15+ prohibits background FGS start without an already-visible overlay;
-                    // post a one-tap notification so resuming is always 100% crash-free and compliant.
+                    // post a one-tap notification routed through MainActivity so resuming is always crash-free.
                     OverlayWordService.postResumeReminderNotification(context.applicationContext)
                 }
             } finally {

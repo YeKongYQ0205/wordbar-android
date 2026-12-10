@@ -12,6 +12,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,6 +38,8 @@ enum class MainTab(val route: String, val label: String, val icon: ImageVector) 
 fun MainNavHost(
     container: AppContainer,
     startRoute: String = MainTab.HOME.route,
+    pendingNavigationRoute: String? = null,
+    onNavigationHandled: () -> Unit = {},
     onPinWidgetClick: (() -> Unit)? = null,
 ) {
     val navController = rememberNavController()
@@ -48,6 +51,13 @@ fun MainNavHost(
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    LaunchedEffect(pendingNavigationRoute) {
+        if (pendingNavigationRoute != null) {
+            navigateTo(pendingNavigationRoute)
+            onNavigationHandled()
         }
     }
 

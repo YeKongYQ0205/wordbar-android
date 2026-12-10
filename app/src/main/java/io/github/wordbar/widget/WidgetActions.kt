@@ -33,8 +33,7 @@ class MarkKnownAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         withCoordinator(context) { coordinator ->
             val word = coordinator.snapshot.value.currentWord?.wordLower ?: return@withCoordinator
-            coordinator.markMastery(word, MasteryStatus.KNOWN)
-            coordinator.nextWord(countAsShown = true)
+            coordinator.markMasteryAndNext(word, MasteryStatus.KNOWN)
         }
     }
 }

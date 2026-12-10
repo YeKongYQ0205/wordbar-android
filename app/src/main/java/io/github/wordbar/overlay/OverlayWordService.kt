@@ -26,6 +26,7 @@ import io.github.wordbar.model.DisplayMode
 import io.github.wordbar.model.MasteryStatus
 import io.github.wordbar.model.PlaybackSnapshot
 import io.github.wordbar.overlay.ui.OverlayRoot
+import io.github.wordbar.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -85,29 +86,34 @@ class OverlayWordService : Service() {
                     windowController.setVisible(overlayVisible)
                     updateNotification(coordinator.snapshot.value)
                 }
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_TOGGLE_PAUSE -> {
                 coordinator.togglePaused()
                 updateNotification(coordinator.snapshot.value)
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_NEXT_WORD -> {
                 serviceScope.launch { coordinator.nextWord(countAsShown = true) }
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_SPEAK -> {
                 coordinator.speakCurrent()
-                return START_STICKY
+                return START_NOT_STICKY
             }
+        }
+
+        // Always enter foreground safely before checking overlay permission or stopping,
+        // preventing ForegroundServiceDidNotStartInTimeException and catching Android 15+ FGS blocks.
+        if (!startForegroundSafely(coordinator.snapshot.value)) {
+            stopSelf()
+            return START_NOT_STICKY
         }
 
         if (!Settings.canDrawOverlays(this)) {
             stopSelf()
             return START_NOT_STICKY
         }
-
-        startForegroundSafely(coordinator.snapshot.value)
 
         if (!windowController.isAttached) {
             serviceScope.launch {
@@ -122,7 +128,8 @@ class OverlayWordService : Service() {
             updateNotification(coordinator.snapshot.value)
         }
 
-        return START_STICKY
+        // START_NOT_STICKY avoids unexempted background LMK restarts throwing ForegroundServiceStartNotAllowedException on Android 15+
+        return START_NOT_STICKY
     }
 
     private fun attachOverlayWindow() {
@@ -175,7 +182,8 @@ class OverlayWordService : Service() {
                 },
                 onSwipeNext = { serviceScope.launch { coordinator.nextWord(countAsShown = true) } },
                 onSwipePrev = { serviceScope.launch { coordinator.prevWord() } },
-                onDragBy = { dx, dy -> windowController.dragBy(dx, dy) },
+                onDragStart = { windowController.currentPosition() },
+                onDragTo = { tx, ty -> windowController.dragTo(tx, ty) },
                 onDragEnd = {
                     val (xFrac, yPx, docked) = windowController.finishDrag()
                     if (docked != null) {
@@ -201,17 +209,11 @@ class OverlayWordService : Service() {
                 onSpeak = { accent -> coordinator.speakCurrent(accentOverride = accent) },
                 onMarkKnown = {
                     val w = snap.currentWord?.wordLower ?: return@OverlayRoot
-                    serviceScope.launch {
-                        coordinator.markMastery(w, MasteryStatus.KNOWN)
-                        coordinator.nextWord(countAsShown = true)
-                    }
+                    serviceScope.launch { coordinator.markMasteryAndNext(w, MasteryStatus.KNOWN) }
                 },
                 onMarkUnknown = {
                     val w = snap.currentWord?.wordLower ?: return@OverlayRoot
-                    serviceScope.launch {
-                        coordinator.markMastery(w, MasteryStatus.UNKNOWN)
-                        coordinator.nextWord(countAsShown = true)
-                    }
+                    serviceScope.launch { coordinator.markMasteryAndNext(w, MasteryStatus.UNKNOWN) }
                 },
                 onToggleFavorite = {
                     val w = snap.currentWord?.wordLower ?: return@OverlayRoot
@@ -227,7 +229,6 @@ class OverlayWordService : Service() {
             )
         }
 
-        // Check initial landscape orientation
         if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && cfg.autoDockLandscape) {
             autoDockedByLandscape = true
             windowController.setMode(OverlayDisplayMode.EDGE_DOCKED, dockSideState.value)
@@ -295,17 +296,23 @@ class OverlayWordService : Service() {
         runCatching { startActivity(launch) }
     }
 
-    private fun startForegroundSafely(snapshot: PlaybackSnapshot) {
+    private fun startForegroundSafely(snapshot: PlaybackSnapshot): Boolean {
         val notification = buildNotification(snapshot)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceCompat.startForeground(
-                this,
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        } catch (e: Exception) {
+            postResumeReminderNotification(this)
+            false
         }
     }
 
@@ -389,13 +396,20 @@ class OverlayWordService : Service() {
             context.stopService(intent)
         }
 
+        /**
+         * Routes through MainActivity (ACTION_RESUME_OVERLAY) so tapping the notification is always
+         * foreground-exempt and safely verifies overlay permission before calling startForegroundService.
+         */
         fun postResumeReminderNotification(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
-            val startIntent = Intent(context, OverlayWordService::class.java).setAction(ACTION_START)
-            val pi = PendingIntent.getForegroundService(
+            val resumeIntent = Intent(context, MainActivity::class.java).apply {
+                action = MainActivity.ACTION_RESUME_OVERLAY
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            val pi = PendingIntent.getActivity(
                 context,
                 20,
-                startIntent,
+                resumeIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val notif = NotificationCompat.Builder(context, WordBarApplication.CHANNEL_REMINDER)

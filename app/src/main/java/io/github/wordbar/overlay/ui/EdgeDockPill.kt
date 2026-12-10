@@ -20,29 +20,33 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.wordbar.model.DisplaySettings
 import io.github.wordbar.overlay.DockSide
+import io.github.wordbar.overlay.OverlayGeometry
 import io.github.wordbar.ui.theme.ThemePalette
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 @Composable
 fun EdgeDockPill(
     side: DockSide,
     settings: DisplaySettings,
     onTapRestore: () -> Unit,
-    onDragVertically: (Int) -> Unit,
+    onDragStart: () -> Pair<Int, Int>,
+    onDragToY: (Int) -> Unit,
     onDragEnd: () -> Unit,
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
     val viewConfig = LocalViewConfiguration.current
     val palette = remember(settings.themePreset) { ThemePalette.resolve(settings.themePreset, context) }
     val latestRestore by rememberUpdatedState(onTapRestore)
-    val latestDrag by rememberUpdatedState(onDragVertically)
+    val latestStart by rememberUpdatedState(onDragStart)
+    val latestDragToY by rememberUpdatedState(onDragToY)
     val latestEnd by rememberUpdatedState(onDragEnd)
 
     val shape = if (side == DockSide.LEFT) {
@@ -67,25 +71,33 @@ fun EdgeDockPill(
             )
             .pointerInput(Unit) {
                 val slop = viewConfig.touchSlop
+                val loc = IntArray(2)
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val startY = down.position.y
+                    hostView.getLocationOnScreen(loc)
+                    val downRawY = loc[1] + down.position.y
+                    val (startX, startY) = latestStart()
                     var moved = false
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        hostView.getLocationOnScreen(loc)
+                        val curRawY = loc[1] + change.position.y
+                        val rawDy = curRawY - downRawY
                         if (!change.pressed) {
                             change.consume()
                             if (moved) latestEnd() else latestRestore()
                             break
                         }
-                        val dy = change.position.y - startY
-                        if (!moved && abs(dy) > slop) {
+                        if (!moved && abs(rawDy) > slop) {
                             moved = true
                         }
-                        if (moved && dy != 0f) {
+                        if (moved) {
                             change.consume()
-                            latestDrag(dy.roundToInt())
+                            val (_, ty) = OverlayGeometry.computeDragPosition(
+                                startX, startY, 0f, downRawY, 0f, curRawY,
+                            )
+                            latestDragToY(ty)
                         }
                     }
                 }

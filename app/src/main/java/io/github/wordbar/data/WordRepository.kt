@@ -58,6 +58,7 @@ class RoomWordRepository(
     private val catalogDao: CatalogDao,
     private val userDao: UserDao,
     private val json: Json = Json { ignoreUnknownKeys = true },
+    private val runInUserTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
 ) : WordRepository {
 
     override suspend fun getAllDicts(): List<DictMeta> {
@@ -196,40 +197,48 @@ class RoomWordRepository(
         nowMillis: Long,
     ): WordProgress {
         val key = wordLower.trim().lowercase()
-        val existing = userDao.getProgress(key)?.toModel() ?: WordProgress(wordLower = key)
-        val updated = existing.copy(
-            mastery = status,
-            seenCount = existing.seenCount + 1,
-            unknownStreak = if (status == MasteryStatus.UNKNOWN) existing.unknownStreak + 1 else 0,
-            lastUpdatedMillis = nowMillis,
-        )
-        userDao.upsertProgress(updated.toEntity())
-        bumpDaily(markedDelta = 1)
+        lateinit var updated: WordProgress
+        runInUserTransaction {
+            val existing = userDao.getProgress(key)?.toModel() ?: WordProgress(wordLower = key)
+            updated = existing.copy(
+                mastery = status,
+                seenCount = existing.seenCount + 1,
+                unknownStreak = if (status == MasteryStatus.UNKNOWN) existing.unknownStreak + 1 else 0,
+                lastUpdatedMillis = nowMillis,
+            )
+            userDao.upsertProgress(updated.toEntity())
+            bumpDaily(markedDelta = 1)
+        }
         return updated
     }
 
     override suspend fun toggleFavorite(wordLower: String, nowMillis: Long): WordProgress {
         val key = wordLower.trim().lowercase()
-        val existing = userDao.getProgress(key)?.toModel() ?: WordProgress(wordLower = key)
-        val updated = existing.copy(
-            isFavorite = !existing.isFavorite,
-            seenCount = existing.seenCount + 1,
-            lastUpdatedMillis = nowMillis,
-        )
-        userDao.upsertProgress(updated.toEntity())
-        bumpDaily(markedDelta = 1)
+        lateinit var updated: WordProgress
+        runInUserTransaction {
+            val existing = userDao.getProgress(key)?.toModel() ?: WordProgress(wordLower = key)
+            updated = existing.copy(
+                isFavorite = !existing.isFavorite,
+                seenCount = existing.seenCount + 1,
+                lastUpdatedMillis = nowMillis,
+            )
+            userDao.upsertProgress(updated.toEntity())
+            bumpDaily(markedDelta = 1)
+        }
         return updated
     }
 
     override suspend fun incrementShown(dateKey: String, delta: Int) {
         if (delta <= 0) return
-        val existing = userDao.getDailyStat(dateKey)
-        val updated = DailyStatEntity(
-            dateKey = dateKey,
-            shownCount = (existing?.shownCount ?: 0) + delta,
-            markedCount = existing?.markedCount ?: 0,
-        )
-        userDao.upsertDailyStat(updated)
+        runInUserTransaction {
+            val existing = userDao.getDailyStat(dateKey)
+            val updated = DailyStatEntity(
+                dateKey = dateKey,
+                shownCount = (existing?.shownCount ?: 0) + delta,
+                markedCount = existing?.markedCount ?: 0,
+            )
+            userDao.upsertDailyStat(updated)
+        }
     }
 
     private suspend fun bumpDaily(
@@ -269,13 +278,15 @@ class RoomWordRepository(
     }
 
     override suspend fun restoreLearningData(progress: List<WordProgress>, dailyStats: List<DailyStat>) {
-        progress.chunked(500).forEach { chunk ->
-            userDao.upsertProgressBatch(chunk.map { it.toEntity() })
-        }
-        dailyStats.chunked(500).forEach { chunk ->
-            userDao.upsertDailyStatBatch(
-                chunk.map { DailyStatEntity(it.dateKey, it.shownCount, it.markedCount) },
-            )
+        runInUserTransaction {
+            progress.chunked(500).forEach { chunk ->
+                userDao.upsertProgressBatch(chunk.map { it.toEntity() })
+            }
+            dailyStats.chunked(500).forEach { chunk ->
+                userDao.upsertDailyStatBatch(
+                    chunk.map { DailyStatEntity(it.dateKey, it.shownCount, it.markedCount) },
+                )
+            }
         }
     }
 
@@ -289,31 +300,33 @@ class RoomWordRepository(
         } else {
             WordRepository.CUSTOM_BOOK_PREFIX + dictKey
         }
-        userDao.deleteCustomBookWithWords(normalizedKey)
-        userDao.insertCustomBook(
-            CustomBookEntity(
-                dictKey = normalizedKey,
-                name = name,
-                wordCount = words.size,
-                createdMillis = System.currentTimeMillis(),
-            ),
-        )
-        words.chunked(500).forEachIndexed { chunkIdx, chunk ->
-            val baseSeq = chunkIdx * 500
-            val entities = chunk.mapIndexed { idx, w ->
-                CustomWordEntity(
+        runInUserTransaction {
+            userDao.deleteCustomBookWithWords(normalizedKey)
+            userDao.insertCustomBook(
+                CustomBookEntity(
                     dictKey = normalizedKey,
-                    seqIndex = baseSeq + idx,
-                    word = w.word,
-                    wordLower = w.wordLower,
-                    usPhonetic = w.usPhonetic,
-                    ukPhonetic = w.ukPhonetic,
-                    transJson = json.encodeToString(w.trans),
-                    sentsJson = json.encodeToString(w.sentences),
-                    examsJson = json.encodeToString(w.exams),
-                )
+                    name = name,
+                    wordCount = words.size,
+                    createdMillis = System.currentTimeMillis(),
+                ),
+            )
+            words.chunked(500).forEachIndexed { chunkIdx, chunk ->
+                val baseSeq = chunkIdx * 500
+                val entities = chunk.mapIndexed { idx, w ->
+                    CustomWordEntity(
+                        dictKey = normalizedKey,
+                        seqIndex = baseSeq + idx,
+                        word = w.word,
+                        wordLower = w.wordLower,
+                        usPhonetic = w.usPhonetic,
+                        ukPhonetic = w.ukPhonetic,
+                        transJson = json.encodeToString(w.trans),
+                        sentsJson = json.encodeToString(w.sentences),
+                        examsJson = json.encodeToString(w.exams),
+                    )
+                }
+                userDao.insertCustomWords(entities)
             }
-            userDao.insertCustomWords(entities)
         }
     }
 

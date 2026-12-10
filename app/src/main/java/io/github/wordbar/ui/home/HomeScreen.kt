@@ -244,25 +244,20 @@ fun HomeScreen(
                     onLongPressBar = {},
                     onSwipeNext = { scope.launch { container.coordinator.nextWord(countAsShown = false) } },
                     onSwipePrev = { scope.launch { container.coordinator.prevWord() } },
-                    onDragBy = { _, _ -> },
+                    onDragStart = { Pair(0, 0) },
+                    onDragTo = { _, _ -> },
                     onDragEnd = {},
                     onPrev = { scope.launch { container.coordinator.prevWord() } },
                     onTogglePause = { container.coordinator.togglePaused() },
                     onNext = { scope.launch { container.coordinator.nextWord(countAsShown = false) } },
                     onMarkKnown = {
                         snapshot.currentWord?.let { w ->
-                            scope.launch {
-                                container.coordinator.markMastery(w.wordLower, MasteryStatus.KNOWN)
-                                container.coordinator.nextWord(countAsShown = true)
-                            }
+                            scope.launch { container.coordinator.markMasteryAndNext(w.wordLower, MasteryStatus.KNOWN) }
                         }
                     },
                     onMarkUnknown = {
                         snapshot.currentWord?.let { w ->
-                            scope.launch {
-                                container.coordinator.markMastery(w.wordLower, MasteryStatus.UNKNOWN)
-                                container.coordinator.nextWord(countAsShown = true)
-                            }
+                            scope.launch { container.coordinator.markMasteryAndNext(w.wordLower, MasteryStatus.UNKNOWN) }
                         }
                     },
                     onToggleFavorite = {

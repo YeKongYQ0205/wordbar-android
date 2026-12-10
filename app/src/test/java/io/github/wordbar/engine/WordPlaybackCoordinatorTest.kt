@@ -14,6 +14,8 @@ import io.github.wordbar.model.StatsSummary
 import io.github.wordbar.model.TransItem
 import io.github.wordbar.model.WordEntry
 import io.github.wordbar.model.WordProgress
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -113,6 +115,38 @@ class WordPlaybackCoordinatorTest {
         assertTrue(fixture.repo.getAllProgress().isEmpty())
     }
 
+    @Test
+    fun concurrentMarkMasteryAndNextMarksAndAdvancesOnlyOnce() = runTest {
+        val fixture = createFixture(
+            initialSettings = DisplaySettings(dictKey = "CET4", playOrder = PlayOrder.SEQ),
+        )
+        fixture.coordinator.ensureInitialized()
+        assertEquals("alpha", fixture.coordinator.snapshot.value.currentWord?.word)
+
+        val jobs = listOf(
+            async { fixture.coordinator.markMasteryAndNext("alpha", MasteryStatus.KNOWN) },
+            async { fixture.coordinator.markMasteryAndNext("alpha", MasteryStatus.KNOWN) },
+        )
+        jobs.awaitAll()
+
+        // Must advance only ONCE (alpha -> beta), NOT double-skip to gamma, and mark alpha only once
+        assertEquals("beta", fixture.coordinator.snapshot.value.currentWord?.word)
+        assertEquals(1, fixture.repo.getProgress("alpha")?.seenCount)
+        assertEquals(1, fixture.coordinator.snapshot.value.todayShown)
+    }
+
+    @Test
+    fun speakCurrentFlashesGuidanceToastWhenEnglishTtsMissing() = runTest {
+        val fixture = createFixture(ttsAvailability = TtsAvailability.MISSING_ENGLISH_VOICE)
+        fixture.coordinator.ensureInitialized()
+        fixture.coordinator.speakCurrent()
+
+        assertTrue(fixture.speech.spokenWords.isEmpty())
+        assertTrue(
+            fixture.coordinator.snapshot.value.toastMessage?.contains("语音") == true,
+        )
+    }
+
     private data class Fixture(
         val repo: FakeWordRepository,
         val settings: FakeSettingsRepository,
@@ -123,6 +157,7 @@ class WordPlaybackCoordinatorTest {
 
     private fun createFixture(
         initialSettings: DisplaySettings = DisplaySettings(dictKey = "CET4", playOrder = PlayOrder.SEQ),
+        ttsAvailability: TtsAvailability = TtsAvailability.READY,
     ): Fixture {
         val words = listOf(
             WordEntry(1L, "CET4", "alpha", "alpha", "ˈælfə", "ˈælfə", listOf(TransItem("n", "阿尔法")), emptyList(), emptyList()),
@@ -131,7 +166,7 @@ class WordPlaybackCoordinatorTest {
         )
         val repo = FakeWordRepository(words)
         val settings = FakeSettingsRepository(initialSettings)
-        val speech = FakeSpeechEngine()
+        val speech = FakeSpeechEngine(ttsAvailability)
         val widgetSync = FakeWidgetSync()
         val coordinator = DefaultWordPlaybackCoordinator(
             repository = repo,
@@ -154,11 +189,15 @@ class WordPlaybackCoordinatorTest {
         }
     }
 
-    private class FakeSpeechEngine : SpeechEngine {
+    private class FakeSpeechEngine(
+        initialAvailability: TtsAvailability = TtsAvailability.READY,
+    ) : SpeechEngine {
         val spokenWords = mutableListOf<String>()
-        override val availability: StateFlow<TtsAvailability> = MutableStateFlow(TtsAvailability.READY)
+        override val availability: StateFlow<TtsAvailability> = MutableStateFlow(initialAvailability)
         override fun speak(text: String, accent: Accent, duckAudio: Boolean) {
-            spokenWords.add(text)
+            if (availability.value == TtsAvailability.READY) {
+                spokenWords.add(text)
+            }
         }
         override fun stop() {}
         override fun release() {}

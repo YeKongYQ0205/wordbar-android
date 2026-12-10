@@ -32,6 +32,7 @@ interface WordPlaybackCoordinator {
     suspend fun nextWord(countAsShown: Boolean = true): WordEntry?
     suspend fun prevWord(): WordEntry?
     suspend fun markMastery(wordLower: String, status: MasteryStatus)
+    suspend fun markMasteryAndNext(expectedWordLower: String, status: MasteryStatus): WordEntry?
     suspend fun toggleFavorite(wordLower: String): Boolean
     fun setPaused(paused: Boolean)
     fun togglePaused()
@@ -139,21 +140,58 @@ class DefaultWordPlaybackCoordinator(
 
     override suspend fun markMastery(wordLower: String, status: MasteryStatus) = mutex.withLock {
         ensureInitLocked()
+        markMasteryLocked(wordLower, status)
+        widgetSyncBridge.requestSync()
+    }
+
+    override suspend fun markMasteryAndNext(
+        expectedWordLower: String,
+        status: MasteryStatus,
+    ): WordEntry? = mutex.withLock {
+        ensureInitLocked()
+        val cur = _snapshot.value.currentWord ?: return@withLock null
+        val normalized = expectedWordLower.trim().lowercase()
+        if (cur.wordLower != normalized) {
+            return@withLock cur
+        }
+        val msg = markMasteryLocked(normalized, status)
+        val cfg = _settings.value
+        val (_, wrapped) = queueEngine.nextId()
+        if (queueEngine.currentId() != null) {
+            repository.incrementShown(delta = 1)
+        }
+        var toast = msg
+        if (wrapped) {
+            reloadQueueLocked(cfg, restoreLastWord = false)
+            if (queueEngine.fellBackBecauseAllKnown) {
+                toast = "本词库已全部掌握，开启新一轮复习"
+            }
+        }
+        val next = publishCurrentLocked(cfg, toast = toast)
+        persistLastWordIdLocked(next?.id ?: -1L)
+        if (next != null && cfg.autoSpeak && !cfg.hidePron) {
+            speechEngine.speak(next.word, cfg.accent, cfg.duckAudio)
+        }
+        widgetSyncBridge.requestSync()
+        next
+    }
+
+    private suspend fun markMasteryLocked(wordLower: String, status: MasteryStatus): String {
         val cfg = _settings.value
         val updated = repository.markMastery(wordLower, status)
         val cur = _snapshot.value.currentWord
+        val msg = when (status) {
+            MasteryStatus.KNOWN -> "已标记为认识 ✓"
+            MasteryStatus.UNKNOWN -> "已标记为不熟悉 ✗"
+            MasteryStatus.NEW -> "已重置为未学"
+        }
         if (cur != null && cur.wordLower == updated.wordLower) {
             if (status == MasteryStatus.UNKNOWN && cfg.boostUnknown) {
                 queueEngine.enqueueSoon(cur.id)
             }
-            val msg = when (status) {
-                MasteryStatus.KNOWN -> "已标记为认识 ✓"
-                MasteryStatus.UNKNOWN -> "已标记为不熟悉 ✗"
-                MasteryStatus.NEW -> "已重置为未学"
-            }
             _snapshot.update { it.copy(currentProgress = updated, toastMessage = msg) }
         }
-        widgetSyncBridge.requestSync()
+        return msg
     }
 
     override suspend fun toggleFavorite(wordLower: String): Boolean = mutex.withLock {
@@ -185,6 +223,17 @@ class DefaultWordPlaybackCoordinator(
         val cfg = _settings.value
         if (cfg.hidePron) return
         val word = _snapshot.value.currentWord?.word ?: return
+        when (speechEngine.availability.value) {
+            TtsAvailability.MISSING_ENGLISH_VOICE -> {
+                _snapshot.update { it.copy(toastMessage = "缺少英文语音包，请到设置页安装") }
+                return
+            }
+            TtsAvailability.UNAVAILABLE -> {
+                _snapshot.update { it.copy(toastMessage = "当前设备暂不支持系统语音引擎") }
+                return
+            }
+            TtsAvailability.INITIALIZING, TtsAvailability.READY -> Unit
+        }
         speechEngine.speak(word, accentOverride ?: cfg.accent, cfg.duckAudio)
     }
 

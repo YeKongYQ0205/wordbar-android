@@ -138,4 +138,51 @@ class OverlayGestureMathTest {
             ),
         )
     }
+
+    @Test
+    fun absoluteDragPositionTracksRawDeltaWithoutCumulativeDrift() {
+        val (x1, y1) = OverlayGeometry.computeDragPosition(
+            startWindowX = 100,
+            startWindowY = 200,
+            downRawX = 500f,
+            downRawY = 240f,
+            currentRawX = 560f,
+            currentRawY = 310f,
+        )
+        assertEquals(160, x1)
+        assertEquals(270, y1)
+
+        // Repeated calls with same raw coordinate remain idempotent (zero runaway drift)
+        val (x2, y2) = OverlayGeometry.computeDragPosition(
+            startWindowX = 100,
+            startWindowY = 200,
+            downRawX = 500f,
+            downRawY = 240f,
+            currentRawX = 560f,
+            currentRawY = 310f,
+        )
+        assertEquals(160, x2)
+        assertEquals(270, y2)
+    }
+
+    @Test
+    fun safeBarWidthAndDockXRespectLandscapeCutoutInsets() {
+        // Landscape screen 2400px with 120px left cutout and 80px right nav bar => safe width 2200px
+        val barWidth = OverlayGeometry.computeSafeBarWidth(
+            safeWidth = 2200,
+            widthFraction = 0.98f,
+            minWidthPx = 480,
+        )
+        assertTrue("Bar width ($barWidth) must fit within safeWidth 2200", barWidth <= 2200)
+        assertEquals(2156, barWidth)
+
+        assertEquals(
+            120,
+            OverlayGeometry.computeDockX(DockSide.LEFT, safeLeft = 120, safeRight = 2320, pillWidth = 56),
+        )
+        assertEquals(
+            2264,
+            OverlayGeometry.computeDockX(DockSide.RIGHT, safeLeft = 120, safeRight = 2320, pillWidth = 56),
+        )
+    }
 }

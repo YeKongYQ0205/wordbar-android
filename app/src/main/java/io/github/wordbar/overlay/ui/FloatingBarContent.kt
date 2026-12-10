@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -46,7 +47,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -55,6 +55,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -72,7 +73,7 @@ import io.github.wordbar.overlay.GestureOutcome
 import io.github.wordbar.overlay.OverlayGeometry
 import io.github.wordbar.ui.theme.ThemePalette
 import kotlinx.coroutines.delay
-import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @Composable
 fun FloatingBarContent(
@@ -84,7 +85,8 @@ fun FloatingBarContent(
     onLongPressBar: () -> Unit,
     onSwipeNext: () -> Unit,
     onSwipePrev: () -> Unit,
-    onDragBy: (Int, Int) -> Unit,
+    onDragStart: () -> Pair<Int, Int>,
+    onDragTo: (Int, Int) -> Unit,
     onDragEnd: () -> Unit,
     onPrev: () -> Unit,
     onTogglePause: () -> Unit,
@@ -98,9 +100,11 @@ fun FloatingBarContent(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val hostView = LocalView.current
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val viewConfig = LocalViewConfiguration.current
+    val gestureScope = rememberCoroutineScope()
 
     val palette = remember(settings.themePreset) { ThemePalette.resolve(settings.themePreset, context) }
     val alpha = settings.barOpacity.coerceIn(0.5f, 1.0f)
@@ -118,7 +122,8 @@ fun FloatingBarContent(
     val latestOnLongPress by rememberUpdatedState(onLongPressBar)
     val latestOnSwipeNext by rememberUpdatedState(onSwipeNext)
     val latestOnSwipePrev by rememberUpdatedState(onSwipePrev)
-    val latestOnDragBy by rememberUpdatedState(onDragBy)
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragTo by rememberUpdatedState(onDragTo)
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
 
     // Brief toast auto-dismiss
@@ -177,94 +182,117 @@ fun FloatingBarContent(
                 .padding(start = 6.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Draggable/tappable logo + text region
+            // Draggable/tappable logo + text region (uses absolute screen coords for zero-drift dragging)
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .pointerInput(Unit) {
                         val touchSlop = viewConfig.touchSlop
+                        val loc = IntArray(2)
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            val downPos = down.position
+                            hostView.getLocationOnScreen(loc)
+                            val downRawX = loc[0] + down.position.x
+                            val downRawY = loc[1] + down.position.y
+                            val (startWinX, startWinY) = latestOnDragStart()
                             val downTime = System.currentTimeMillis()
-                            val startedOnHandle = downPos.x <= handleWidthPx
+                            val startedOnHandle = down.position.x <= handleWidthPx
                             var dragging = false
                             var longPressed = false
-                            var lastDx = 0f
-                            var lastDy = 0f
+                            var lastRawDx = 0f
+                            var lastRawDy = 0f
 
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    change.consume()
-                                    if (!longPressed) {
-                                        val duration = System.currentTimeMillis() - downTime
-                                        when (
-                                            OverlayGeometry.classifyPointerRelease(
-                                                dxPx = lastDx,
-                                                dyPx = lastDy,
-                                                durationMs = duration,
-                                                touchSlopPx = touchSlop,
-                                                swipeThresholdPx = swipeThresholdPx,
-                                                wasDragging = dragging,
-                                            )
-                                        ) {
-                                            GestureOutcome.TAP -> latestOnTap()
-                                            GestureOutcome.SWIPE_NEXT -> {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                latestOnSwipeNext()
-                                            }
-                                            GestureOutcome.SWIPE_PREV -> {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                latestOnSwipePrev()
-                                            }
-                                            GestureOutcome.DRAG_END -> {
-                                                if (dragging) latestOnDragEnd()
+                            // Real stationary long-press timer (fires even if no MOVE events arrive)
+                            val longPressJob = gestureScope.launch {
+                                delay(450L)
+                                if (!dragging && kotlin.math.hypot(lastRawDx.toDouble(), lastRawDy.toDouble()) <= touchSlop) {
+                                    longPressed = true
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    latestOnLongPress()
+                                }
+                            }
+
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    hostView.getLocationOnScreen(loc)
+                                    val curRawX = loc[0] + change.position.x
+                                    val curRawY = loc[1] + change.position.y
+                                    val rawDx = curRawX - downRawX
+                                    val rawDy = curRawY - downRawY
+                                    lastRawDx = rawDx
+                                    lastRawDy = rawDy
+
+                                    if (!change.pressed) {
+                                        longPressJob.cancel()
+                                        change.consume()
+                                        if (!longPressed) {
+                                            val duration = System.currentTimeMillis() - downTime
+                                            when (
+                                                OverlayGeometry.classifyPointerRelease(
+                                                    dxPx = rawDx,
+                                                    dyPx = rawDy,
+                                                    durationMs = duration,
+                                                    touchSlopPx = touchSlop,
+                                                    swipeThresholdPx = swipeThresholdPx,
+                                                    wasDragging = dragging,
+                                                )
+                                            ) {
+                                                GestureOutcome.TAP -> latestOnTap()
+                                                GestureOutcome.SWIPE_NEXT -> {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    latestOnSwipeNext()
+                                                }
+                                                GestureOutcome.SWIPE_PREV -> {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    latestOnSwipePrev()
+                                                }
+                                                GestureOutcome.DRAG_END -> {
+                                                    if (dragging) latestOnDragEnd()
+                                                }
                                             }
                                         }
+                                        break
                                     }
-                                    break
-                                }
 
-                                val dx = change.position.x - downPos.x
-                                val dy = change.position.y - downPos.y
-                                val elapsed = System.currentTimeMillis() - downTime
-
-                                if (!dragging) {
-                                    lastDx = dx
-                                    lastDy = dy
-                                    if (!longPressed && elapsed >= 450L && kotlin.math.hypot(dx.toDouble(), dy.toDouble()) <= touchSlop) {
-                                        longPressed = true
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        latestOnLongPress()
-                                    } else if (
-                                        !longPressed &&
-                                        OverlayGeometry.shouldEnterDrag(
-                                            dxPx = dx,
-                                            dyPx = dy,
-                                            elapsedMs = elapsed,
-                                            touchSlopPx = touchSlop,
-                                            startedOnHandle = startedOnHandle,
-                                        )
-                                    ) {
-                                        dragging = true
+                                    val elapsed = System.currentTimeMillis() - downTime
+                                    if (!dragging && !longPressed) {
+                                        if (kotlin.math.hypot(rawDx.toDouble(), rawDy.toDouble()) > touchSlop) {
+                                            longPressJob.cancel()
+                                        }
+                                        if (
+                                            OverlayGeometry.shouldEnterDrag(
+                                                dxPx = rawDx,
+                                                dyPx = rawDy,
+                                                elapsedMs = elapsed,
+                                                touchSlopPx = touchSlop,
+                                                startedOnHandle = startedOnHandle,
+                                            )
+                                        ) {
+                                            dragging = true
+                                            change.consume()
+                                            val (tx, ty) = OverlayGeometry.computeDragPosition(
+                                                startWinX, startWinY, downRawX, downRawY, curRawX, curRawY,
+                                            )
+                                            latestOnDragTo(tx, ty)
+                                        }
+                                    } else if (dragging) {
                                         change.consume()
-                                        latestOnDragBy(dx.roundToInt(), dy.roundToInt())
-                                    }
-                                } else {
-                                    change.consume()
-                                    if (dx != 0f || dy != 0f) {
-                                        latestOnDragBy(dx.roundToInt(), dy.roundToInt())
+                                        val (tx, ty) = OverlayGeometry.computeDragPosition(
+                                            startWinX, startWinY, downRawX, downRawY, curRawX, curRawY,
+                                        )
+                                        latestOnDragTo(tx, ty)
                                     }
                                 }
+                            } finally {
+                                longPressJob.cancel()
                             }
                         }
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Aa logo drag pill
                 Box(
                     modifier = Modifier
                         .size(28.dp)
@@ -282,7 +310,6 @@ fun FloatingBarContent(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                // Word display area
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -355,7 +382,6 @@ fun FloatingBarContent(
                 }
             }
 
-            // Customizable control icons
             val btns = settings.barButtons
             Row(
                 horizontalArrangement = Arrangement.spacedBy(1.dp),
@@ -408,7 +434,6 @@ fun FloatingBarContent(
             }
         }
 
-        // Bottom 2dp daily goal progress track
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)

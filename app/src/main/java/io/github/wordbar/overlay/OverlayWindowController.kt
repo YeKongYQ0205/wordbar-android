@@ -27,7 +27,9 @@ data class SafeAreaBounds(
     val bottom: Int,
     val screenWidth: Int,
     val screenHeight: Int,
-)
+) {
+    val safeWidth: Int get() = (right - left).coerceAtLeast(1)
+}
 
 class OverlayWindowController(
     context: Context,
@@ -57,6 +59,8 @@ class OverlayWindowController(
     private var savedBarY: Int = (48 * density).roundToInt()
     private var currentWidthFraction: Float = 0.86f
     private var lastAppliedBarYBeforeExpand: Int = savedBarY
+    private var lastMeasuredBarHeight: Int = dpToPx(46)
+    private var lastAppliedMeasuredHeight: Int = 0
 
     fun attach(
         initialXFraction: Float,
@@ -67,9 +71,9 @@ class OverlayWindowController(
         if (isAttached) return
         currentWidthFraction = widthFraction.coerceIn(0.60f, 0.98f)
         val safe = computeSafeArea()
-        val barWidth = computeBarWidthPx(safe.screenWidth, currentWidthFraction)
+        val barWidth = computeBarWidthPx(safe, currentWidthFraction)
         val barHeightEstimate = dpToPx(46)
-        val desiredX = ((safe.screenWidth - barWidth) * initialXFraction.coerceIn(0f, 1f)).roundToInt()
+        val desiredX = safe.left + ((safe.safeWidth - barWidth) * initialXFraction.coerceIn(0f, 1f)).roundToInt()
         val (clampedX, clampedY) = OverlayGeometry.clampBounds(
             x = desiredX,
             y = initialYPx,
@@ -102,6 +106,17 @@ class OverlayWindowController(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
+        container.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            val measuredHeight = (bottom - top).coerceAtLeast(0)
+            if (measuredHeight <= 0 || measuredHeight == lastAppliedMeasuredHeight) return@addOnLayoutChangeListener
+            lastAppliedMeasuredHeight = measuredHeight
+            if (currentMode == OverlayDisplayMode.BAR) {
+                lastMeasuredBarHeight = measuredHeight
+            }
+            if (currentMode == OverlayDisplayMode.EXPANDED) {
+                repositionForMeasuredExpandedHeight(measuredHeight)
+            }
+        }
         owner.attachToView(container)
         owner.onCreate()
 
@@ -131,6 +146,7 @@ class OverlayWindowController(
         lifecycleOwner = null
         rootContainer = null
         layoutParams = null
+        lastAppliedMeasuredHeight = 0
         isAttached = false
     }
 
@@ -140,19 +156,24 @@ class OverlayWindowController(
 
     fun isVisible(): Boolean = isAttached && rootContainer?.visibility == View.VISIBLE
 
+    fun currentPosition(): Pair<Int, Int> {
+        val params = layoutParams ?: return Pair(savedBarX, savedBarY)
+        return Pair(params.x, params.y)
+    }
+
     fun updateWidthFraction(widthFraction: Float) {
         val clampedFrac = widthFraction.coerceIn(0.60f, 0.98f)
         if (clampedFrac == currentWidthFraction) return
         currentWidthFraction = clampedFrac
         if (!isAttached || currentMode == OverlayDisplayMode.EDGE_DOCKED) return
         val safe = computeSafeArea()
-        val newWidth = computeBarWidthPx(safe.screenWidth, currentWidthFraction)
+        val newWidth = computeBarWidthPx(safe, currentWidthFraction)
         val params = layoutParams ?: return
         val (nx, ny) = OverlayGeometry.clampBounds(
             x = params.x,
             y = params.y,
             windowWidth = newWidth,
-            windowHeight = dpToPx(46),
+            windowHeight = lastMeasuredBarHeight,
             safeLeft = safe.left,
             safeTop = safe.top,
             safeRight = safe.right,
@@ -170,9 +191,9 @@ class OverlayWindowController(
         if (!isAttached) return
         val params = layoutParams ?: return
         val safe = computeSafeArea()
-        val barWidth = computeBarWidthPx(safe.screenWidth, currentWidthFraction)
-        val barHeight = dpToPx(46)
-        val cardEstimate = dpToPx(310)
+        val barWidth = computeBarWidthPx(safe, currentWidthFraction)
+        val barHeight = lastMeasuredBarHeight
+        val cardEstimate = dpToPx(320)
 
         when (mode) {
             OverlayDisplayMode.BAR -> {
@@ -194,6 +215,7 @@ class OverlayWindowController(
                 savedBarX = cx
                 savedBarY = cy
                 expandUpward = false
+                lastAppliedMeasuredHeight = 0
                 params.width = barWidth
                 params.x = cx
                 params.y = cy
@@ -219,12 +241,13 @@ class OverlayWindowController(
                     x = savedBarX,
                     y = targetY,
                     windowWidth = barWidth,
-                    windowHeight = barHeight + dpToPx(240),
+                    windowHeight = barHeight + cardEstimate,
                     safeLeft = safe.left,
                     safeTop = safe.top,
                     safeRight = safe.right,
                     safeBottom = safe.bottom,
                 )
+                lastAppliedMeasuredHeight = 0
                 params.width = barWidth
                 params.x = cx
                 params.y = cy
@@ -235,19 +258,25 @@ class OverlayWindowController(
                 dockSide = side
                 val pillWidth = dpToPx(28)
                 val pillHeight = dpToPx(48)
-                val pillX = if (side == DockSide.LEFT) 0 else (safe.screenWidth - pillWidth).coerceAtLeast(0)
+                val pillX = OverlayGeometry.computeDockX(
+                    side = side,
+                    safeLeft = safe.left,
+                    safeRight = safe.right,
+                    pillWidth = pillWidth,
+                )
                 val (_, cy) = OverlayGeometry.clampBounds(
                     x = pillX,
                     y = savedBarY,
                     windowWidth = pillWidth,
                     windowHeight = pillHeight,
-                    safeLeft = 0,
+                    safeLeft = safe.left,
                     safeTop = safe.top,
-                    safeRight = safe.screenWidth,
+                    safeRight = safe.right,
                     safeBottom = safe.bottom,
                 )
                 savedBarY = cy
                 expandUpward = false
+                lastAppliedMeasuredHeight = 0
                 params.width = pillWidth
                 params.x = pillX
                 params.y = cy
@@ -258,7 +287,34 @@ class OverlayWindowController(
         applyParams()
     }
 
-    fun dragBy(dxPx: Int, dyPx: Int) {
+    private fun repositionForMeasuredExpandedHeight(measuredHeight: Int) {
+        val params = layoutParams ?: return
+        val safe = computeSafeArea()
+        val desiredY = if (expandUpward) {
+            val anchorBottom = lastAppliedBarYBeforeExpand + lastMeasuredBarHeight
+            anchorBottom - measuredHeight
+        } else {
+            lastAppliedBarYBeforeExpand
+        }
+        val (cx, cy) = OverlayGeometry.clampBounds(
+            x = params.x,
+            y = desiredY,
+            windowWidth = params.width,
+            windowHeight = measuredHeight,
+            safeLeft = safe.left,
+            safeTop = safe.top,
+            safeRight = safe.right,
+            safeBottom = safe.bottom,
+        )
+        if (cx != params.x || cy != params.y) {
+            params.x = cx
+            params.y = cy
+            applyParams()
+        }
+    }
+
+    /** Moves the overlay to absolute target coordinates (computed from raw screen touch coords), avoiding local-delta drift. */
+    fun dragTo(targetX: Int, targetY: Int) {
         if (!isAttached) return
         val params = layoutParams ?: return
         val safe = computeSafeArea()
@@ -266,35 +322,44 @@ class OverlayWindowController(
             val pillHeight = dpToPx(48)
             val (_, ny) = OverlayGeometry.clampBounds(
                 x = params.x,
-                y = params.y + dyPx,
+                y = targetY,
                 windowWidth = params.width,
                 windowHeight = pillHeight,
-                safeLeft = 0,
+                safeLeft = safe.left,
                 safeTop = safe.top,
-                safeRight = safe.screenWidth,
+                safeRight = safe.right,
                 safeBottom = safe.bottom,
             )
-            params.y = ny
-            savedBarY = ny
-            applyParams()
+            if (params.y != ny) {
+                params.y = ny
+                savedBarY = ny
+                applyParams()
+            }
             return
         }
 
+        val currentHeight = if (currentMode == OverlayDisplayMode.EXPANDED && lastAppliedMeasuredHeight > 0) {
+            lastAppliedMeasuredHeight
+        } else {
+            lastMeasuredBarHeight
+        }
         val (nx, ny) = OverlayGeometry.clampBounds(
-            x = params.x + dxPx,
-            y = params.y + dyPx,
+            x = targetX,
+            y = targetY,
             windowWidth = params.width,
-            windowHeight = dpToPx(46),
+            windowHeight = currentHeight,
             safeLeft = safe.left,
             safeTop = safe.top,
             safeRight = safe.right,
             safeBottom = safe.bottom,
         )
-        params.x = nx
-        params.y = ny
-        savedBarX = nx
-        savedBarY = ny
-        applyParams()
+        if (params.x != nx || params.y != ny) {
+            params.x = nx
+            params.y = ny
+            savedBarX = nx
+            if (currentMode == OverlayDisplayMode.BAR) savedBarY = ny
+            applyParams()
+        }
     }
 
     /** Called on drag release. Returns (xFraction, yPx, dockedSideOrNull). */
@@ -306,15 +371,14 @@ class OverlayWindowController(
         }
         val edgeThreshold = dpToPx(18)
         val detected = OverlayGeometry.detectEdgeDock(
-            windowX = params.x,
+            windowX = params.x - safe.left,
             windowWidth = params.width,
-            screenWidth = safe.screenWidth,
+            screenWidth = safe.safeWidth,
             edgeThresholdPx = edgeThreshold,
         )
         if (detected != null) {
-            // Keep a sensible non-edge savedBarX so restoring from dock returns neatly inside screen
-            val barWidth = computeBarWidthPx(safe.screenWidth, currentWidthFraction)
-            savedBarX = ((safe.screenWidth - barWidth) / 2).coerceAtLeast(safe.left)
+            val barWidth = computeBarWidthPx(safe, currentWidthFraction)
+            savedBarX = safe.left + ((safe.safeWidth - barWidth) / 2).coerceAtLeast(0)
             setMode(OverlayDisplayMode.EDGE_DOCKED, detected)
             return Triple(0.5f, savedBarY, detected)
         }
@@ -327,15 +391,17 @@ class OverlayWindowController(
     }
 
     private fun currentXFraction(safe: SafeAreaBounds): Float {
-        val barWidth = computeBarWidthPx(safe.screenWidth, currentWidthFraction)
-        val span = (safe.screenWidth - barWidth).coerceAtLeast(1)
-        return (savedBarX.toFloat() / span.toFloat()).coerceIn(0f, 1f)
+        val barWidth = computeBarWidthPx(safe, currentWidthFraction)
+        val span = (safe.safeWidth - barWidth).coerceAtLeast(1)
+        return ((savedBarX - safe.left).toFloat() / span.toFloat()).coerceIn(0f, 1f)
     }
 
-    private fun computeBarWidthPx(screenWidth: Int, fraction: Float): Int {
-        val minW = dpToPx(240)
-        val target = (screenWidth * fraction).roundToInt()
-        return target.coerceIn(minW.coerceAtMost(screenWidth), screenWidth)
+    private fun computeBarWidthPx(safe: SafeAreaBounds, fraction: Float): Int {
+        return OverlayGeometry.computeSafeBarWidth(
+            safeWidth = safe.safeWidth,
+            widthFraction = fraction,
+            minWidthPx = dpToPx(240),
+        )
     }
 
     private fun computeSafeArea(): SafeAreaBounds {
@@ -348,8 +414,8 @@ class OverlayWindowController(
             return SafeAreaBounds(
                 left = insets.left,
                 top = insets.top + dpToPx(4),
-                right = bounds.width() - insets.right,
-                bottom = bounds.height() - insets.bottom - dpToPx(4),
+                right = (bounds.width() - insets.right).coerceAtLeast(insets.left + 1),
+                bottom = (bounds.height() - insets.bottom - dpToPx(4)).coerceAtLeast(insets.top + dpToPx(60)),
                 screenWidth = bounds.width(),
                 screenHeight = bounds.height(),
             )

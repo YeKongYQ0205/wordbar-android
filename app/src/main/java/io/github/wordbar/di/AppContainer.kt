@@ -1,6 +1,7 @@
 package io.github.wordbar.di
 
 import android.content.Context
+import androidx.room.withTransaction
 import io.github.wordbar.data.RoomWordRepository
 import io.github.wordbar.data.WordRepository
 import io.github.wordbar.data.catalog.CatalogDatabase
@@ -27,7 +28,11 @@ class AppContainer(context: Context) {
     val userDatabase: UserDatabase by lazy { UserDatabase.create(appContext) }
 
     val wordRepository: WordRepository by lazy {
-        RoomWordRepository(catalogDatabase.catalogDao(), userDatabase.userDao())
+        RoomWordRepository(
+            catalogDao = catalogDatabase.catalogDao(),
+            userDao = userDatabase.userDao(),
+            runInUserTransaction = { block -> userDatabase.withTransaction { block() } },
+        )
     }
 
     val settingsRepository: SettingsRepository by lazy {

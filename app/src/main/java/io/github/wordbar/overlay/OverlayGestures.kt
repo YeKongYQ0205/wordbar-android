@@ -2,6 +2,7 @@ package io.github.wordbar.overlay
 
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 enum class DockSide {
     LEFT,
@@ -84,5 +85,40 @@ object OverlayGeometry {
     ): Boolean {
         val spaceBelow = safeBottom - (barTopY + barHeight)
         return spaceBelow < estimatedCardHeight
+    }
+
+    fun computeDragPosition(
+        startWindowX: Int,
+        startWindowY: Int,
+        downRawX: Float,
+        downRawY: Float,
+        currentRawX: Float,
+        currentRawY: Float,
+    ): Pair<Int, Int> {
+        val targetX = startWindowX + (currentRawX - downRawX).roundToInt()
+        val targetY = startWindowY + (currentRawY - downRawY).roundToInt()
+        return Pair(targetX, targetY)
+    }
+
+    fun computeSafeBarWidth(
+        safeWidth: Int,
+        widthFraction: Float,
+        minWidthPx: Int,
+    ): Int {
+        val usable = safeWidth.coerceAtLeast(1)
+        val clampedMin = minWidthPx.coerceAtMost(usable)
+        return (usable * widthFraction.coerceIn(0.60f, 0.98f)).roundToInt().coerceIn(clampedMin, usable)
+    }
+
+    fun computeDockX(
+        side: DockSide,
+        safeLeft: Int,
+        safeRight: Int,
+        pillWidth: Int,
+    ): Int {
+        return when (side) {
+            DockSide.LEFT -> safeLeft
+            DockSide.RIGHT -> (safeRight - pillWidth).coerceAtLeast(safeLeft)
+        }
     }
 }

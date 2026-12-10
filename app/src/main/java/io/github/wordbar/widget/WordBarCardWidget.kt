@@ -2,6 +2,8 @@ package io.github.wordbar.widget
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,10 +42,10 @@ class WordBarCardWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val app = context.applicationContext as WordBarApplication
         app.container.coordinator.ensureInitialized()
-        val snapshot = app.container.coordinator.snapshot.value
-        val settings = app.container.coordinator.settings.value
 
         provideContent {
+            val snapshot by app.container.coordinator.snapshot.collectAsState()
+            val settings by app.container.coordinator.settings.collectAsState()
             CardWidgetContent(context = context, snapshot = snapshot, settings = settings)
         }
     }
