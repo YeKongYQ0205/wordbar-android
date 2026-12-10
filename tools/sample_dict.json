@@ -1,0 +1,66 @@
+{
+  "books": [
+    {
+      "key": "CET4",
+      "name": "大学英语四级（示例）",
+      "words": [
+        {"word": "abruptly", "us": "əˈbrʌptli", "uk": "əˈbrʌptli", "trans": [{"pos": "adv", "tran": "突然地；唐突地"}], "sentences": [{"en": "The meeting ended abruptly when the alarm sounded.", "cn": "警报响起时，会议突然结束了。"}], "exam": [{"en": "She stopped abruptly and looked back at the gate.", "src": "Sample Reading"}]},
+        {"word": "absorb", "us": "əbˈzɔːrb", "uk": "əbˈzɔːb", "trans": [{"pos": "v", "tran": "吸收；理解；吸引全部注意力"}], "sentences": [{"en": "Plants absorb sunlight to produce energy.", "cn": "植物吸收阳光来产生能量。"}], "exam": []},
+        {"word": "academic", "us": "ˌækəˈdemɪk", "uk": "ˌækəˈdemɪk", "trans": [{"pos": "adj", "tran": "学术的；学院的"}, {"pos": "n", "tran": "学者"}], "sentences": [{"en": "Her academic research focuses on renewable energy.", "cn": "她的学术研究聚焦于可再生能源。"}], "exam": []},
+        {"word": "access", "us": "ˈækses", "uk": "ˈækses", "trans": [{"pos": "n", "tran": "通道；使用权"}, {"pos": "v", "tran": "获取；访问"}], "sentences": [{"en": "Students have free access to the digital library.", "cn": "学生可以免费使用数字图书馆。"}], "exam": []},
+        {"word": "accomplish", "us": "əˈkɑːmplɪʃ", "uk": "əˈkʌmplɪʃ", "trans": [{"pos": "v", "tran": "完成；实现"}], "sentences": [{"en": "We accomplished the entire migration ahead of schedule.", "cn": "我们提前完成了全部迁移工作。"}], "exam": []},
+        {"word": "accurate", "us": "ˈækjərət", "uk": "ˈækjərət", "trans": [{"pos": "adj", "tran": "精确的；准确的"}], "sentences": [{"en": "Please double-check that the figures are accurate.", "cn": "请仔细核对数据是否准确。"}], "exam": []},
+        {"word": "adapt", "us": "əˈdæpt", "uk": "əˈdæpt", "trans": [{"pos": "v", "tran": "适应；改编"}], "sentences": [{"en": "Small teams adapt quickly to changing requirements.", "cn": "小团队能迅速适应不断变化的需求。"}], "exam": []},
+        {"word": "adequate", "us": "ˈædɪkwət", "uk": "ˈædɪkwət", "trans": [{"pos": "adj", "tran": "足够的；胜任的"}], "sentences": [{"en": "Make sure you get adequate rest before the exam.", "cn": "考试前确保获得充足休息。"}], "exam": []},
+        {"word": "advocate", "us": "ˈædvəkeɪt", "uk": "ˈædvəkeɪt", "trans": [{"pos": "v", "tran": "提倡；拥护"}, {"pos": "n", "tran": "倡导者"}], "sentences": [{"en": "Doctors advocate regular walking for heart health.", "cn": "医生提倡规律步行以维护心脏健康。"}], "exam": []},
+        {"word": "allocate", "us": "ˈæləkeɪt", "uk": "ˈæləkeɪt", "trans": [{"pos": "v", "tran": "分配；拨出"}], "sentences": [{"en": "The budget allocates more funds to education.", "cn": "预算将更多资金分配给了教育。"}], "exam": []},
+        {"word": "ambiguous", "us": "æmˈbɪɡjuəs", "uk": "æmˈbɪɡjuəs", "trans": [{"pos": "adj", "tran": "模棱两可的；含糊的"}], "sentences": [{"en": "Avoid ambiguous wording in technical specifications.", "cn": "在技术规格书中应避免模棱两可的措辞。"}], "exam": []},
+        {"word": "anticipate", "us": "ænˈtɪsɪpeɪt", "uk": "ænˈtɪsɪpeɪt", "trans": [{"pos": "v", "tran": "预期；预料；期盼"}], "sentences": [{"en": "We anticipate heavy traffic during the holiday weekend.", "cn": "我们预计假期周末交通会很拥堵。"}], "exam": []},
+        {"word": "apparent", "us": "əˈpærənt", "uk": "əˈpærənt", "trans": [{"pos": "adj", "tran": "显而易见的；表面上的"}], "sentences": [{"en": "The benefit became apparent within a few days.", "cn": "这项好处在几天内就显现出来了。"}], "exam": []},
+        {"word": "arbitrary", "us": "ˈɑːrbətreri", "uk": "ˈɑːbɪtrəri", "trans": [{"pos": "adj", "tran": "任意的；武断的"}], "sentences": [{"en": "The deadline felt arbitrary without clear milestones.", "cn": "没有明确里程碑的截止日期显得很随意。"}], "exam": []},
+        {"word": "assess", "us": "əˈses", "uk": "əˈses", "trans": [{"pos": "v", "tran": "评估；估算"}], "sentences": [{"en": "Engineers assessed the bridge after the storm.", "cn": "暴风雨后工程师评估了桥梁状况。"}], "exam": []},
+        {"word": "attribute", "us": "əˈtrɪbjuːt", "uk": "əˈtrɪbjuːt", "trans": [{"pos": "v", "tran": "归因于"}, {"pos": "n", "tran": "属性；特征"}], "sentences": [{"en": "She attributes her fluency to daily reading.", "cn": "她把自己的流利表达归功于每日阅读。"}], "exam": []},
+        {"word": "benchmark", "us": "ˈbentʃmɑːrk", "uk": "ˈbentʃmɑːk", "trans": [{"pos": "n", "tran": "基准；标准"}, {"pos": "v", "tran": "做基准测试"}], "sentences": [{"en": "The new battery sets a benchmark for mobile devices.", "cn": "这款新电池为移动设备树立了新标杆。"}], "exam": []},
+        {"word": "brief", "us": "briːf", "uk": "briːf", "trans": [{"pos": "adj", "tran": "简短的；短暂的"}, {"pos": "n", "tran": "摘要"}], "sentences": [{"en": "Let us hold a brief stand-up before coding.", "cn": "写代码前我们开个简短的站会吧。"}], "exam": []},
+        {"word": "capable", "us": "ˈkeɪpəbl", "uk": "ˈkeɪpəbl", "trans": [{"pos": "adj", "tran": "有能力的；能干的"}], "sentences": [{"en": "Modern phones are capable of running offline models.", "cn": "现代手机能够运行离线模型。"}], "exam": []},
+        {"word": "catalyst", "us": "ˈkætəlɪst", "uk": "ˈkætəlɪst", "trans": [{"pos": "n", "tran": "催化剂；促使变化的人或事"}], "sentences": [{"en": "Open-source tools acted as a catalyst for innovation.", "cn": "开源工具起到了推动创新的催化作用。"}], "exam": []},
+        {"word": "clarify", "us": "ˈklærəfaɪ", "uk": "ˈklærəfaɪ", "trans": [{"pos": "v", "tran": "澄清；阐明"}], "sentences": [{"en": "Could you clarify the expected output format?", "cn": "你能阐明一下期望的输出格式吗？"}], "exam": []},
+        {"word": "coherent", "us": "koʊˈhɪrənt", "uk": "kəʊˈhɪərənt", "trans": [{"pos": "adj", "tran": "连贯的；条理清楚的"}], "sentences": [{"en": "The article presents a coherent argument.", "cn": "这篇文章提出了条理清晰的论点。"}], "exam": []},
+        {"word": "collaborate", "us": "kəˈlæbəreɪt", "uk": "kəˈlæbəreɪt", "trans": [{"pos": "v", "tran": "合作；协作"}], "sentences": [{"en": "Designers and developers collaborate closely on UI polish.", "cn": "设计师和开发者在界面打磨上紧密协作。"}], "exam": []},
+        {"word": "comprehensive", "us": "ˌkɑːmprɪˈhensɪv", "uk": "ˌkɒmprɪˈhensɪv", "trans": [{"pos": "adj", "tran": "全面的；综合的"}], "sentences": [{"en": "They published a comprehensive guide for newcomers.", "cn": "他们为新手发布了一份全面指南。"}], "exam": []},
+        {"word": "concise", "us": "kənˈsaɪs", "uk": "kənˈsaɪs", "trans": [{"pos": "adj", "tran": "简明的；简洁的"}], "sentences": [{"en": "Keep commit messages concise and descriptive.", "cn": "保持提交信息简明且有描述性。"}], "exam": []}
+      ]
+    },
+    {
+      "key": "CET6",
+      "name": "大学英语六级（示例）",
+      "words": [
+        {"word": "consistent", "us": "kənˈsɪstənt", "uk": "kənˈsɪstənt", "trans": [{"pos": "adj", "tran": "一致的；持之以恒的"}], "sentences": [{"en": "Consistent daily practice beats occasional cramming.", "cn": "每日坚持练习胜过偶尔突击。"}], "exam": []},
+        {"word": "constraint", "us": "kənˈstreɪnt", "uk": "kənˈstreɪnt", "trans": [{"pos": "n", "tran": "限制；约束"}], "sentences": [{"en": "Battery life is a major constraint for wearable apps.", "cn": "续航是穿戴设备应用的主要约束条件。"}], "exam": []},
+        {"word": "contemporary", "us": "kənˈtempəreri", "uk": "kənˈtempərəri", "trans": [{"pos": "adj", "tran": "当代的；同时代的"}], "sentences": [{"en": "The museum showcases contemporary digital art.", "cn": "博物馆展出当代数字艺术作品。"}], "exam": []},
+        {"word": "crucial", "us": "ˈkruːʃl", "uk": "ˈkruːʃl", "trans": [{"pos": "adj", "tran": "至关重要的；决定性的"}], "sentences": [{"en": "Early user feedback is crucial to product direction.", "cn": "早期用户反馈对产品方向至关重要。"}], "exam": []},
+        {"word": "dedicate", "us": "ˈdedɪkeɪt", "uk": "ˈdedɪkeɪt", "trans": [{"pos": "v", "tran": "致力于；奉献"}], "sentences": [{"en": "Dedicate ten minutes each morning to reviewing vocabulary.", "cn": "每天早晨投入十分钟复习词汇。"}], "exam": []},
+        {"word": "deliberate", "us": "dɪˈlɪbərət", "uk": "dɪˈlɪbərət", "trans": [{"pos": "adj", "tran": "故意的；深思熟虑的"}, {"pos": "v", "tran": "仔细考虑"}], "sentences": [{"en": "Every animation curve was a deliberate design choice.", "cn": "每条动画曲线都是深思熟虑的设计选择。"}], "exam": []},
+        {"word": "derive", "us": "dɪˈraɪv", "uk": "dɪˈraɪv", "trans": [{"pos": "v", "tran": "源于；获得；推导"}], "sentences": [{"en": "Many English words derive from Latin roots.", "cn": "许多英语单词源于拉丁词根。"}], "exam": []},
+        {"word": "diminish", "us": "dɪˈmɪnɪʃ", "uk": "dɪˈmɪnɪʃ", "trans": [{"pos": "v", "tran": "减少；削弱"}], "sentences": [{"en": "The noise gradually diminished after midnight.", "cn": "午夜之后噪音逐渐减弱。"}], "exam": []},
+        {"word": "diverse", "us": "daɪˈvɜːrs", "uk": "daɪˈvɜːs", "trans": [{"pos": "adj", "tran": "多样的；不同的"}], "sentences": [{"en": "Android runs across a diverse ecosystem of devices.", "cn": "Android 运行在多样化的设备生态之上。"}], "exam": []},
+        {"word": "elaborate", "us": "ɪˈlæbərət", "uk": "ɪˈlæbərət", "trans": [{"pos": "adj", "tran": "精心的；详尽的"}, {"pos": "v", "tran": "详细阐述"}], "sentences": [{"en": "Please elaborate on how the cache invalidates.", "cn": "请详细阐述缓存是如何失效的。"}], "exam": []},
+        {"word": "emerge", "us": "ɪˈmɜːrdʒ", "uk": "ɪˈmɜːdʒ", "trans": [{"pos": "v", "tran": "出现；浮现"}], "sentences": [{"en": "Clear patterns emerge once we inspect the logs.", "cn": "检查日志后，清晰的规律便浮现出来。"}], "exam": []},
+        {"word": "enhance", "us": "ɪnˈhæns", "uk": "ɪnˈhɑːns", "trans": [{"pos": "v", "tran": "提升；增强"}], "sentences": [{"en": "Subtle haptics enhance touch interactions.", "cn": "细腻的触觉反馈能提升触摸交互体验。"}], "exam": []},
+        {"word": "equivalent", "us": "ɪˈkwɪvələnt", "uk": "ɪˈkwɪvələnt", "trans": [{"pos": "adj", "tran": "等价的；相当的"}, {"pos": "n", "tran": "等价物"}], "sentences": [{"en": "Find the local equivalent of this desktop shortcut.", "cn": "寻找该桌面快捷键在移动端的对应交互。"}], "exam": []},
+        {"word": "evaluate", "us": "ɪˈvæljueɪt", "uk": "ɪˈvæljueɪt", "trans": [{"pos": "v", "tran": "评价；评估"}], "sentences": [{"en": "We evaluate battery impact on real hardware.", "cn": "我们在真机上评估耗电影响。"}], "exam": []},
+        {"word": "explicit", "us": "ɪkˈsplɪsɪt", "uk": "ɪkˈsplɪsɪt", "trans": [{"pos": "adj", "tran": "明确的；清楚的"}], "sentences": [{"en": "Android 14 requires an explicit foreground service type.", "cn": "Android 14 要求明确声明前台服务类型。"}], "exam": []},
+        {"word": "feasible", "us": "ˈfiːzəbl", "uk": "ˈfiːzəbl", "trans": [{"pos": "adj", "tran": "可行的；行得通的"}], "sentences": [{"en": "An offline SQLite dictionary is fast and feasible.", "cn": "离线 SQLite 词库既高效又可行。"}], "exam": []},
+        {"word": "fluctuate", "us": "ˈflʌktʃueɪt", "uk": "ˈflʌktʃueɪt", "trans": [{"pos": "v", "tran": "波动；起伏"}], "sentences": [{"en": "Network speeds fluctuate during train commutes.", "cn": "火车通勤途中网速会剧烈波动。"}], "exam": []},
+        {"word": "foster", "us": "ˈfɔːstər", "uk": "ˈfɒstə", "trans": [{"pos": "v", "tran": "培养；促进"}], "sentences": [{"en": "Good documentation fosters open-source contributions.", "cn": "良好的文档能促进开源社区贡献。"}], "exam": []},
+        {"word": "immerse", "us": "ɪˈmɜːrs", "uk": "ɪˈmɜːs", "trans": [{"pos": "v", "tran": "沉浸；使专心于"}], "sentences": [{"en": "Passive review immerses learners in words every day.", "cn": "被动复习让学习者每天沉浸在词汇中。"}], "exam": []},
+        {"word": "incentive", "us": "ɪnˈsentɪv", "uk": "ɪnˈsentɪv", "trans": [{"pos": "n", "tran": "激励；动机"}], "sentences": [{"en": "A daily streak gives a gentle incentive to keep going.", "cn": "连续打卡提供了温和的坚持动力。"}], "exam": []},
+        {"word": "inevitable", "us": "ɪnˈevɪtəbl", "uk": "ɪnˈevɪtəbl", "trans": [{"pos": "adj", "tran": "不可避免的；必然的"}], "sentences": [{"en": "Forgetting is inevitable without periodic review.", "cn": "没有定期复习，遗忘是不可避免的。"}], "exam": []},
+        {"word": "intuitive", "us": "ɪnˈtuːɪtɪv", "uk": "ɪnˈtjuːɪtɪv", "trans": [{"pos": "adj", "tran": "直观的；凭直觉的"}], "sentences": [{"en": "Swipe gestures feel intuitive on a floating bar.", "cn": "滑动手势在悬浮条上非常直观。"}], "exam": []},
+        {"word": "persist", "us": "pərˈsɪst", "uk": "pəˈsɪst", "trans": [{"pos": "v", "tran": "坚持；持续存在"}], "sentences": [{"en": "User progress must persist safely across app updates.", "cn": "用户进度必须在应用升级后安全持久化。"}], "exam": []},
+        {"word": "resilient", "us": "rɪˈzɪliənt", "uk": "rɪˈzɪliənt", "trans": [{"pos": "adj", "tran": "有韧性的；能迅速恢复的"}], "sentences": [{"en": "Resilient software degrades gracefully when TTS is absent.", "cn": "有韧性的软件在缺少语音引擎时能优雅降级。"}], "exam": []},
+        {"word": "versatile", "us": "ˈvɜːrsətl", "uk": "ˈvɜːsətaɪl", "trans": [{"pos": "adj", "tran": "多才多艺的；多用途的"}], "sentences": [{"en": "Combine a floating bar and home widget for versatile study.", "cn": "结合悬浮条与桌面小组件实现多场景学习。"}], "exam": []}
+      ]
+    }
+  ]
+}
