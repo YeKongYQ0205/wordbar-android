@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">桌面背单词</string>
+    <string name="channel_overlay_name">悬浮词条常驻服务</string>
+    <string name="channel_overlay_desc">用于保持桌面背单词悬浮条稳定运行，可在通知栏快捷控制。</string>
+    <string name="channel_reminder_name">开机恢复提醒</string>
+    <string name="channel_reminder_desc">设备重启后提醒一键恢复背单词悬浮条。</string>
+    <string name="tile_label">桌面背单词</string>
+    <string name="widget_compact_desc">4x1 紧凑条形单词卡片，轻点朗读、切词与标记认识</string>
+    <string name="widget_card_desc">4x2 标准单词卡片，含音标、释义与例句预览</string>
+</resources>
