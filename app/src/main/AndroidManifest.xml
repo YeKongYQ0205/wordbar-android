@@ -14,5 +14,15 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.WordBar" />
+        android:theme="@style/Theme.WordBar">
+
+        <service
+            android:name=".overlay.OverlayWordService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Always-on-top floating vocabulary learning bar displayed over other apps per user toggle." />
+        </service>
+    </application>
 </manifest>
