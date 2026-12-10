@@ -41,6 +41,7 @@ fun OverlayRoot(
     onSwipeNext: () -> Unit,
     onSwipePrev: () -> Unit,
     onDragStart: () -> Pair<Int, Int>,
+    onReadRawTouch: () -> Pair<Float, Float>,
     onDragTo: (Int, Int) -> Unit,
     onDragEnd: () -> Unit,
     onTapRestoreFromDock: () -> Unit,
@@ -61,6 +62,7 @@ fun OverlayRoot(
             settings = settings,
             onTapRestore = onTapRestoreFromDock,
             onDragStart = onDragStart,
+            onReadRawTouch = onReadRawTouch,
             onDragToY = { ty -> onDragTo(0, ty) },
             onDragEnd = onDragEnd,
         )
@@ -93,6 +95,7 @@ fun OverlayRoot(
             onSwipeNext = onSwipeNext,
             onSwipePrev = onSwipePrev,
             onDragStart = onDragStart,
+            onReadRawTouch = onReadRawTouch,
             onDragTo = onDragTo,
             onDragEnd = onDragEnd,
             onPrev = onPrev,

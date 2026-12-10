@@ -161,6 +161,11 @@ class OverlayWindowController(
         return Pair(params.x, params.y)
     }
 
+    fun currentRawTouch(): Pair<Float, Float> {
+        val c = rootContainer ?: return Pair(0f, 0f)
+        return Pair(c.lastRawX, c.lastRawY)
+    }
+
     fun updateWidthFraction(widthFraction: Float) {
         val clampedFrac = widthFraction.coerceIn(0.60f, 0.98f)
         if (clampedFrac == currentWidthFraction) return
@@ -481,6 +486,22 @@ class OverlayWindowController(
         context: Context,
         private val onOutsideTouch: () -> Unit,
     ) : FrameLayout(context) {
+        @Volatile
+        var lastRawX: Float = 0f
+            private set
+
+        @Volatile
+        var lastRawY: Float = 0f
+            private set
+
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.actionMasked != MotionEvent.ACTION_OUTSIDE) {
+                lastRawX = ev.rawX
+                lastRawY = ev.rawY
+            }
+            return super.dispatchTouchEvent(ev)
+        }
+
         override fun performClick(): Boolean = super.performClick()
 
         override fun onTouchEvent(event: MotionEvent): Boolean {

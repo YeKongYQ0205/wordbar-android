@@ -183,6 +183,7 @@ class OverlayWordService : Service() {
                 onSwipeNext = { serviceScope.launch { coordinator.nextWord(countAsShown = true) } },
                 onSwipePrev = { serviceScope.launch { coordinator.prevWord() } },
                 onDragStart = { windowController.currentPosition() },
+                onReadRawTouch = { windowController.currentRawTouch() },
                 onDragTo = { tx, ty -> windowController.dragTo(tx, ty) },
                 onDragEnd = {
                     val (xFrac, yPx, docked) = windowController.finishDrag()

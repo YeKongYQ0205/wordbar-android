@@ -37,6 +37,7 @@ fun EdgeDockPill(
     settings: DisplaySettings,
     onTapRestore: () -> Unit,
     onDragStart: () -> Pair<Int, Int>,
+    onReadRawTouch: (() -> Pair<Float, Float>)? = null,
     onDragToY: (Int) -> Unit,
     onDragEnd: () -> Unit,
 ) {
@@ -46,6 +47,7 @@ fun EdgeDockPill(
     val palette = remember(settings.themePreset) { ThemePalette.resolve(settings.themePreset, context) }
     val latestRestore by rememberUpdatedState(onTapRestore)
     val latestStart by rememberUpdatedState(onDragStart)
+    val latestReadRaw by rememberUpdatedState(onReadRawTouch)
     val latestDragToY by rememberUpdatedState(onDragToY)
     val latestEnd by rememberUpdatedState(onDragEnd)
 
@@ -74,15 +76,22 @@ fun EdgeDockPill(
                 val loc = IntArray(2)
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    hostView.getLocationOnScreen(loc)
-                    val downRawY = loc[1] + down.position.y
+                    val readRawY: (Float) -> Float = { localY ->
+                        val reader = latestReadRaw
+                        if (reader != null) {
+                            reader().second
+                        } else {
+                            hostView.getLocationOnScreen(loc)
+                            loc[1] + localY
+                        }
+                    }
+                    val downRawY = readRawY(down.position.y)
                     val (startX, startY) = latestStart()
                     var moved = false
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        hostView.getLocationOnScreen(loc)
-                        val curRawY = loc[1] + change.position.y
+                        val curRawY = readRawY(change.position.y)
                         val rawDy = curRawY - downRawY
                         if (!change.pressed) {
                             change.consume()

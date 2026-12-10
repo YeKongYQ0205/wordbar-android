@@ -86,6 +86,7 @@ fun FloatingBarContent(
     onSwipeNext: () -> Unit,
     onSwipePrev: () -> Unit,
     onDragStart: () -> Pair<Int, Int>,
+    onReadRawTouch: (() -> Pair<Float, Float>)? = null,
     onDragTo: (Int, Int) -> Unit,
     onDragEnd: () -> Unit,
     onPrev: () -> Unit,
@@ -123,6 +124,7 @@ fun FloatingBarContent(
     val latestOnSwipeNext by rememberUpdatedState(onSwipeNext)
     val latestOnSwipePrev by rememberUpdatedState(onSwipePrev)
     val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestReadRawTouch by rememberUpdatedState(onReadRawTouch)
     val latestOnDragTo by rememberUpdatedState(onDragTo)
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
 
@@ -192,9 +194,16 @@ fun FloatingBarContent(
                         val loc = IntArray(2)
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            hostView.getLocationOnScreen(loc)
-                            val downRawX = loc[0] + down.position.x
-                            val downRawY = loc[1] + down.position.y
+                            val readRaw: (Float, Float) -> Pair<Float, Float> = { localX, localY ->
+                                val rawReader = latestReadRawTouch
+                                if (rawReader != null) {
+                                    rawReader()
+                                } else {
+                                    hostView.getLocationOnScreen(loc)
+                                    Pair(loc[0] + localX, loc[1] + localY)
+                                }
+                            }
+                            val (downRawX, downRawY) = readRaw(down.position.x, down.position.y)
                             val (startWinX, startWinY) = latestOnDragStart()
                             val downTime = System.currentTimeMillis()
                             val startedOnHandle = down.position.x <= handleWidthPx
@@ -217,9 +226,7 @@ fun FloatingBarContent(
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    hostView.getLocationOnScreen(loc)
-                                    val curRawX = loc[0] + change.position.x
-                                    val curRawY = loc[1] + change.position.y
+                                    val (curRawX, curRawY) = readRaw(change.position.x, change.position.y)
                                     val rawDx = curRawX - downRawX
                                     val rawDy = curRawY - downRawY
                                     lastRawDx = rawDx
