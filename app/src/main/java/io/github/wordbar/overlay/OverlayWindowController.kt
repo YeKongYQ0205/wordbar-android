@@ -415,8 +415,11 @@ class OverlayWindowController(
         context: Context,
         private val onOutsideTouch: () -> Unit,
     ) : FrameLayout(context) {
+        override fun performClick(): Boolean = super.performClick()
+
         override fun onTouchEvent(event: MotionEvent): Boolean {
             if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                performClick()
                 onOutsideTouch()
                 return true
             }

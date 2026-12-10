@@ -21,3 +21,13 @@
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class *
 -dontwarn androidx.room.paging.**
+
+# Jetpack Glance reflective ActionCallback instantiation
+-keep class io.github.wordbar.widget.** implements androidx.glance.appwidget.action.ActionCallback {
+    public <init>();
+}
+
+# WorkManager reflective Worker instantiation
+-keep class io.github.wordbar.widget.WidgetRefreshWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}

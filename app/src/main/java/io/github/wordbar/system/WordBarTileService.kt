@@ -6,6 +6,8 @@ import android.os.Build
 import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import androidx.core.service.quicksettings.PendingIntentActivityWrapper
+import androidx.core.service.quicksettings.TileServiceCompat
 import io.github.wordbar.WordBarApplication
 import io.github.wordbar.overlay.OverlayWordService
 import io.github.wordbar.ui.MainActivity
@@ -31,18 +33,14 @@ class WordBarTileService : TileService() {
             val intent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val pi = PendingIntent.getActivity(
-                    this,
-                    31,
-                    intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                )
-                startActivityAndCollapse(pi)
-            } else {
-                @Suppress("DEPRECATION")
-                startActivityAndCollapse(intent)
-            }
+            val wrapper = PendingIntentActivityWrapper(
+                this,
+                31,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT,
+                false,
+            )
+            TileServiceCompat.startActivityAndCollapse(this, wrapper)
             return
         }
 
