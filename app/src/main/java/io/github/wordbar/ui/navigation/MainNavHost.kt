@@ -7,24 +7,18 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.School
@@ -32,7 +26,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,20 +39,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import io.github.wordbar.di.AppContainer
-import io.github.wordbar.model.WordbookIds
-import io.github.wordbar.ui.components.BounceSurface
 import io.github.wordbar.ui.components.bounceClickable
 import io.github.wordbar.ui.detail.WordDetailScreen
 import io.github.wordbar.ui.home.HomeScreen
+import io.github.wordbar.ui.library.ActiveBookWordsScreen
+import io.github.wordbar.ui.library.AllLearnedScreen
+import io.github.wordbar.ui.library.DateFilterScreen
+import io.github.wordbar.ui.library.LibraryTabScreen
+import io.github.wordbar.ui.library.RecentLearnedScreen
+import io.github.wordbar.ui.library.WordbookDetailScreen
+import io.github.wordbar.ui.library.WordbooksScreen
 import io.github.wordbar.ui.search.SearchScreen
 import io.github.wordbar.ui.settings.SettingsScreen
 import io.github.wordbar.ui.stats.StatsScreen
@@ -251,18 +247,24 @@ fun MainNavHost(
 
         composable(AppRoutes.ACTIVE_BOOK) {
             OpaqueRouteSurface {
-                StubSubPageScreen(
-                    title = "在学词书",
+                ActiveBookWordsScreen(
+                    container = container,
                     onBack = { popSafely(AppRoutes.ACTIVE_BOOK) },
+                    onNavigateToWordDetail = { wordLower ->
+                        navigateSingleTop(AppRoutes.wordDetail(wordLower))
+                    },
                 )
             }
         }
 
         composable(AppRoutes.RECENT_LEARNED) {
             OpaqueRouteSurface {
-                StubSubPageScreen(
-                    title = "近日已学",
+                RecentLearnedScreen(
+                    container = container,
                     onBack = { popSafely(AppRoutes.RECENT_LEARNED) },
+                    onNavigateToWordDetail = { wordLower ->
+                        navigateSingleTop(AppRoutes.wordDetail(wordLower))
+                    },
                 )
             }
         }
@@ -273,12 +275,17 @@ fun MainNavHost(
                 .collectAsState()
             val selectedDates = remember(selectedDatesList) { selectedDatesList.toSet() }
             OpaqueRouteSurface {
-                StubSubPageScreen(
-                    title = "全部已学",
-                    subtitle = if (selectedDates.isEmpty()) null else "已选 ${selectedDates.size} 天",
-                    actionLabel = "按日期筛选",
-                    onAction = { navigateSingleTop(AppRoutes.DATE_FILTER) },
+                AllLearnedScreen(
+                    container = container,
+                    selectedDates = selectedDates,
+                    onOpenDateFilter = { navigateSingleTop(AppRoutes.DATE_FILTER) },
+                    onClearDateFilter = {
+                        backStackEntry.savedStateHandle[AppRoutes.SAVED_KEY_SELECTED_DATES] = arrayListOf<String>()
+                    },
                     onBack = { popSafely(AppRoutes.ALL_LEARNED) },
+                    onNavigateToWordDetail = { wordLower ->
+                        navigateSingleTop(AppRoutes.wordDetail(wordLower))
+                    },
                 )
             }
         }
@@ -292,15 +299,14 @@ fun MainNavHost(
                     .orEmpty()
             }
             OpaqueRouteSurface {
-                StubSubPageScreen(
-                    title = "按日期筛选",
-                    subtitle = if (initialDates.isEmpty()) null else "已选 ${initialDates.size} 天",
-                    actionLabel = "确定",
-                    onAction = {
+                DateFilterScreen(
+                    container = container,
+                    initialSelectedDates = initialDates,
+                    onConfirm = { confirmedDates ->
                         if (navController.currentBackStackEntry?.destination?.route == AppRoutes.DATE_FILTER) {
                             navController.previousBackStackEntry
                                 ?.savedStateHandle
-                                ?.set(AppRoutes.SAVED_KEY_SELECTED_DATES, ArrayList(initialDates))
+                                ?.set(AppRoutes.SAVED_KEY_SELECTED_DATES, ArrayList(confirmedDates))
                             popSafely(AppRoutes.DATE_FILTER)
                         }
                     },
@@ -311,11 +317,12 @@ fun MainNavHost(
 
         composable(AppRoutes.WORDBOOKS) {
             OpaqueRouteSurface {
-                StubSubPageScreen(
-                    title = "单词本",
-                    actionLabel = "生词本",
-                    onAction = { navigateSingleTop(AppRoutes.wordbookDetail(WordbookIds.DEFAULT_VOCAB)) },
+                WordbooksScreen(
+                    container = container,
                     onBack = { popSafely(AppRoutes.WORDBOOKS) },
+                    onOpenWordbook = { bookId ->
+                        navigateSingleTop(AppRoutes.wordbookDetail(bookId))
+                    },
                 )
             }
         }
@@ -328,9 +335,13 @@ fun MainNavHost(
                 ?.getString(AppRoutes.WORDBOOK_DETAIL_ARG)
                 .orEmpty()
             OpaqueRouteSurface {
-                StubSubPageScreen(
-                    title = if (bookId == WordbookIds.DEFAULT_VOCAB) WordbookIds.DEFAULT_VOCAB_NAME else bookId,
+                WordbookDetailScreen(
+                    bookId = bookId,
+                    container = container,
                     onBack = { popSafely(AppRoutes.WORDBOOK_DETAIL) },
+                    onNavigateToWordDetail = { wordLower ->
+                        navigateSingleTop(AppRoutes.wordDetail(wordLower))
+                    },
                 )
             }
         }
@@ -375,8 +386,12 @@ private fun MainTabsScreen(
                         onNavigateToSearch = { onNavigateRoute(AppRoutes.SEARCH) },
                         onNavigateToSettings = { onNavigateRoute(AppRoutes.SETTINGS) },
                     )
-                    MainTab.LIBRARY -> LibraryStubTab(
-                        onNavigateRoute = onNavigateRoute,
+                    MainTab.LIBRARY -> LibraryTabScreen(
+                        container = container,
+                        onOpenActiveBook = { onNavigateRoute(AppRoutes.ACTIVE_BOOK) },
+                        onOpenRecentLearned = { onNavigateRoute(AppRoutes.RECENT_LEARNED) },
+                        onOpenAllLearned = { onNavigateRoute(AppRoutes.ALL_LEARNED) },
+                        onOpenWordbooks = { onNavigateRoute(AppRoutes.WORDBOOKS) },
                     )
                     MainTab.STATS -> Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
                         StatsScreen(container = container)
@@ -450,116 +465,6 @@ private fun MinimalBottomBar(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun LibraryStubTab(
-    onNavigateRoute: (String) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = "词库",
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        listOf(
-            "在学词书" to AppRoutes.ACTIVE_BOOK,
-            "近日已学" to AppRoutes.RECENT_LEARNED,
-            "全部已学" to AppRoutes.ALL_LEARNED,
-            "单词本" to AppRoutes.WORDBOOKS,
-        ).forEach { (label, route) ->
-            BounceSurface(
-                onClick = { onNavigateRoute(route) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text(
-                    text = label,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 18.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StubSubPageScreen(
-    title: String,
-    onBack: () -> Unit,
-    subtitle: String? = null,
-    actionLabel: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .bounceClickable(onClick = onBack),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.size(28.dp),
-                )
-            }
-            Text(
-                text = title,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.weight(1f),
-            )
-            if (actionLabel != null && onAction != null) {
-                Text(
-                    text = actionLabel,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .bounceClickable(onClick = onAction)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                )
-            }
-        }
-        if (subtitle != null) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = subtitle,
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
         }
     }
 }
