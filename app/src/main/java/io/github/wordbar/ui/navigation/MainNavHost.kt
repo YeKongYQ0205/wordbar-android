@@ -143,6 +143,14 @@ fun MainNavHost(
         }
     }
 
+    fun popSafely(expectedRoute: String) {
+        if (navController.currentBackStackEntry?.destination?.route == expectedRoute &&
+            navController.previousBackStackEntry != null
+        ) {
+            navController.popBackStack()
+        }
+    }
+
     LaunchedEffect(pendingNavTarget?.id) {
         val target = pendingNavTarget ?: return@LaunchedEffect
         target.tab?.let { selectedTab = it }
@@ -200,7 +208,7 @@ fun MainNavHost(
             OpaqueRouteSurface {
                 SearchScreen(
                     container = container,
-                    onBack = { navController.popBackStack() },
+                    onBack = { popSafely(AppRoutes.SEARCH) },
                     onNavigateToWordDetail = { wordLower ->
                         navigateSingleTop(AppRoutes.wordDetail(wordLower))
                     },
@@ -236,7 +244,7 @@ fun MainNavHost(
                 WordDetailScreen(
                     wordLower = wordLower,
                     container = container,
-                    onBack = { navController.popBackStack() },
+                    onBack = { popSafely(AppRoutes.WORD_DETAIL) },
                 )
             }
         }
@@ -245,7 +253,7 @@ fun MainNavHost(
             OpaqueRouteSurface {
                 StubSubPageScreen(
                     title = "在学词书",
-                    onBack = { navController.popBackStack() },
+                    onBack = { popSafely(AppRoutes.ACTIVE_BOOK) },
                 )
             }
         }
@@ -254,7 +262,7 @@ fun MainNavHost(
             OpaqueRouteSurface {
                 StubSubPageScreen(
                     title = "近日已学",
-                    onBack = { navController.popBackStack() },
+                    onBack = { popSafely(AppRoutes.RECENT_LEARNED) },
                 )
             }
         }
@@ -270,7 +278,7 @@ fun MainNavHost(
                     subtitle = if (selectedDates.isEmpty()) null else "已选 ${selectedDates.size} 天",
                     actionLabel = "按日期筛选",
                     onAction = { navigateSingleTop(AppRoutes.DATE_FILTER) },
-                    onBack = { navController.popBackStack() },
+                    onBack = { popSafely(AppRoutes.ALL_LEARNED) },
                 )
             }
         }
@@ -289,12 +297,14 @@ fun MainNavHost(
                     subtitle = if (initialDates.isEmpty()) null else "已选 ${initialDates.size} 天",
                     actionLabel = "确定",
                     onAction = {
-                        navController.previousBackStackEntry
-                            ?.savedStateHandle
-                            ?.set(AppRoutes.SAVED_KEY_SELECTED_DATES, ArrayList(initialDates))
-                        navController.popBackStack()
+                        if (navController.currentBackStackEntry?.destination?.route == AppRoutes.DATE_FILTER) {
+                            navController.previousBackStackEntry
+                                ?.savedStateHandle
+                                ?.set(AppRoutes.SAVED_KEY_SELECTED_DATES, ArrayList(initialDates))
+                            popSafely(AppRoutes.DATE_FILTER)
+                        }
                     },
-                    onBack = { navController.popBackStack() },
+                    onBack = { popSafely(AppRoutes.DATE_FILTER) },
                 )
             }
         }
@@ -305,7 +315,7 @@ fun MainNavHost(
                     title = "单词本",
                     actionLabel = "生词本",
                     onAction = { navigateSingleTop(AppRoutes.wordbookDetail(WordbookIds.DEFAULT_VOCAB)) },
-                    onBack = { navController.popBackStack() },
+                    onBack = { popSafely(AppRoutes.WORDBOOKS) },
                 )
             }
         }
@@ -320,7 +330,7 @@ fun MainNavHost(
             OpaqueRouteSurface {
                 StubSubPageScreen(
                     title = if (bookId == WordbookIds.DEFAULT_VOCAB) WordbookIds.DEFAULT_VOCAB_NAME else bookId,
-                    onBack = { navController.popBackStack() },
+                    onBack = { popSafely(AppRoutes.WORDBOOK_DETAIL) },
                 )
             }
         }
