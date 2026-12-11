@@ -777,6 +777,10 @@ private fun DictPickerSheet(
                         meta = meta,
                         selected = selected,
                         onSelect = {
+                            if (meta.key == activeDictKey) {
+                                onDismiss()
+                                return@DictPickerRow
+                            }
                             if (isSwitching) return@DictPickerRow
                             isSwitching = true
                             scope.launch {

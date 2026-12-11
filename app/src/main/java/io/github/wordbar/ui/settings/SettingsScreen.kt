@@ -517,25 +517,25 @@ fun SettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         ButtonToggleChip("上一个", b.showPrev) {
-                            update { it.copy(barButtons = b.copy(showPrev = !b.showPrev)) }
+                            update { it.copy(barButtons = it.barButtons.copy(showPrev = !it.barButtons.showPrev)) }
                         }
                         ButtonToggleChip("暂停", b.showPause) {
-                            update { it.copy(barButtons = b.copy(showPause = !b.showPause)) }
+                            update { it.copy(barButtons = it.barButtons.copy(showPause = !it.barButtons.showPause)) }
                         }
                         ButtonToggleChip("下一个", b.showNext) {
-                            update { it.copy(barButtons = b.copy(showNext = !b.showNext)) }
+                            update { it.copy(barButtons = it.barButtons.copy(showNext = !it.barButtons.showNext)) }
                         }
                         ButtonToggleChip("朗读", b.showSpeak) {
-                            update { it.copy(barButtons = b.copy(showSpeak = !b.showSpeak)) }
+                            update { it.copy(barButtons = it.barButtons.copy(showSpeak = !it.barButtons.showSpeak)) }
                         }
                         ButtonToggleChip("收藏", b.showFavorite) {
-                            update { it.copy(barButtons = b.copy(showFavorite = !b.showFavorite)) }
+                            update { it.copy(barButtons = it.barButtons.copy(showFavorite = !it.barButtons.showFavorite)) }
                         }
                         ButtonToggleChip("设置", b.showSettings) {
-                            update { it.copy(barButtons = b.copy(showSettings = !b.showSettings)) }
+                            update { it.copy(barButtons = it.barButtons.copy(showSettings = !it.barButtons.showSettings)) }
                         }
                         ButtonToggleChip("收边", b.showDock) {
-                            update { it.copy(barButtons = b.copy(showDock = !b.showDock)) }
+                            update { it.copy(barButtons = it.barButtons.copy(showDock = !it.barButtons.showDock)) }
                         }
                     }
 
