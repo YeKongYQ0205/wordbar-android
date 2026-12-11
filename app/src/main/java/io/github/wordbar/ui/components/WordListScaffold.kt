@@ -70,7 +70,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.wordbar.model.WordEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 /**
  * Input section for [WordListScaffold], supporting both flat (`headerTitle = null`) and grouped lists.
@@ -315,8 +317,13 @@ fun WordListScaffold(
 
     LaunchedEffect(pendingJump?.nonce) {
         val jump = pendingJump ?: return@LaunchedEffect
-        if (jump.targetIndex in mapped.rows.indices) {
-            listState.animateScrollToItem(jump.targetIndex)
+        try {
+            if (jump.targetIndex in mapped.rows.indices) {
+                listState.animateScrollToItem(jump.targetIndex)
+            }
+        } catch (_: CancellationException) {
+            // User touch/drag interrupts animateScrollToItem via MutatorMutex; rethrow only if this effect was cancelled.
+            coroutineContext.ensureActive()
         }
         delay(1200L)
         if (highlightNonce == jump.nonce) {
