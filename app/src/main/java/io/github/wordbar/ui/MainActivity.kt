@@ -3,11 +3,14 @@ package io.github.wordbar.ui
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +19,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,51 +30,78 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.wordbar.WordBarApplication
 import io.github.wordbar.di.AppContainer
-import io.github.wordbar.model.VirtualDictKeys
+import io.github.wordbar.model.WordbookIds
 import io.github.wordbar.overlay.OverlayWordService
 import io.github.wordbar.system.PermissionHelper
+import io.github.wordbar.ui.navigation.AppRoutes
 import io.github.wordbar.ui.navigation.MainNavHost
 import io.github.wordbar.ui.navigation.MainTab
+import io.github.wordbar.ui.navigation.PendingNavTarget
 import io.github.wordbar.ui.theme.WordBarTheme
+import io.github.wordbar.ui.theme.resolveDarkTheme
 import io.github.wordbar.widget.WordBarCardWidgetReceiver
 import io.github.wordbar.widget.WordBarCompactWidgetReceiver
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
-    private val pendingRouteState = mutableStateOf<String?>(null)
+    private var navSequence = 0L
+    private val pendingNavTargetState = mutableStateOf<PendingNavTarget?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         val container = (application as WordBarApplication).container
-        val startRoute = handleShortcutIntent(intent, container)
+        val isShortcutLaunch = savedInstanceState == null && intent?.action in SHORTCUT_ACTIONS
+        val initialTarget = if (isShortcutLaunch) {
+            handleShortcutIntent(intent, container)
+        } else {
+            null
+        }
+        if (initialTarget?.route != null) {
+            pendingNavTargetState.value = initialTarget
+        }
 
         setContent {
             val settings by container.coordinator.settings.collectAsState()
+            val isDark = resolveDarkTheme(settings.themeMode, isSystemInDarkTheme())
             var showPinDialog by remember { mutableStateOf(false) }
+
+            DisposableEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                )
+                onDispose {}
+            }
 
             LaunchedEffect(Unit) {
                 container.coordinator.ensureInitialized()
             }
 
-            WordBarTheme(themePreset = settings.themePreset) {
+            WordBarTheme(themeMode = settings.themeMode) {
                 MainNavHost(
                     container = container,
-                    startRoute = startRoute,
-                    pendingNavigationRoute = pendingRouteState.value,
-                    onNavigationHandled = { pendingRouteState.value = null },
+                    initialTab = initialTarget?.tab ?: MainTab.HOME,
+                    pendingNavTarget = pendingNavTargetState.value,
+                    onNavigationHandled = { pendingNavTargetState.value = null },
                     onPinWidgetClick = { showPinDialog = true },
                 )
 
                 if (showPinDialog) {
                     AlertDialog(
                         onDismissRequest = { showPinDialog = false },
-                        title = { Text("添加主屏桌面小组件") },
+                        title = { Text("添加桌面小组件") },
                         text = {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("选择小组件尺寸，添加后与悬浮条实时同步词条和学习进度：")
                                 OutlinedButton(
                                     onClick = {
                                         showPinDialog = false
@@ -79,7 +110,7 @@ class MainActivity : ComponentActivity() {
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text("4×1 紧凑词条（致敬桌面悬浮条）")
+                                    Text("4×1 紧凑词条")
                                 }
                                 OutlinedButton(
                                     onClick = {
@@ -89,13 +120,13 @@ class MainActivity : ComponentActivity() {
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Text("4×2 标准卡片（含音标、释义与例句）")
+                                    Text("4×2 标准词卡")
                                 }
                             }
                         },
                         confirmButton = {},
                         dismissButton = {
-                            TextButton(onClick = { showPinDialog = false }) { Text("关闭") }
+                            TextButton(onClick = { showPinDialog = false }) { Text("取消") }
                         },
                     )
                 }
@@ -107,42 +138,35 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val container = (application as WordBarApplication).container
-        val targetRoute = handleShortcutIntent(intent, container)
-        if (intent.action in setOf(
-                ACTION_SHORTCUT_TOGGLE_OVERLAY,
-                ACTION_SHORTCUT_FAVORITES,
-                ACTION_SHORTCUT_STATS,
-                ACTION_RESUME_OVERLAY,
-                ACTION_OPEN_SETTINGS,
-            )
-        ) {
-            pendingRouteState.value = targetRoute
+        if (intent.action in SHORTCUT_ACTIONS) {
+            pendingNavTargetState.value = handleShortcutIntent(intent, container)
         }
     }
 
     private fun requestPinWidget(receiverClass: Class<*>) {
         val manager = AppWidgetManager.getInstance(this)
         if (!manager.isRequestPinAppWidgetSupported) {
-            Toast.makeText(this, "当前桌面不支持快捷添加，请长按手机桌面手动添加「桌面背单词」小组件", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "当前桌面不支持快捷添加，请长按桌面手动添加", Toast.LENGTH_LONG).show()
             return
         }
         val provider = ComponentName(this, receiverClass)
         val ok = manager.requestPinAppWidget(provider, null, null)
         if (!ok) {
-            Toast.makeText(this, "请长按手机桌面空白处 → 小组件 → 添加「桌面背单词」", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "请长按桌面空白处添加「桌面背单词」小组件", Toast.LENGTH_LONG).show()
         }
     }
 
     private fun handleShortcutIntent(
         intent: Intent?,
         container: AppContainer,
-    ): String {
+    ): PendingNavTarget {
+        val nextId = ++navSequence
         return when (intent?.action) {
             ACTION_RESUME_OVERLAY -> {
                 if (PermissionHelper.inspect(this).overlayGranted) {
                     OverlayWordService.startSafely(this)
                 }
-                MainTab.HOME.route
+                PendingNavTarget(id = nextId, tab = MainTab.HOME)
             }
             ACTION_SHORTCUT_TOGGLE_OVERLAY -> {
                 if (container.coordinator.snapshot.value.isOverlayRunning) {
@@ -150,15 +174,15 @@ class MainActivity : ComponentActivity() {
                 } else if (PermissionHelper.inspect(this).overlayGranted) {
                     OverlayWordService.startSafely(this)
                 }
-                MainTab.HOME.route
+                PendingNavTarget(id = nextId, tab = MainTab.HOME)
             }
-            ACTION_SHORTCUT_FAVORITES -> {
-                container.appScope.launch { container.coordinator.switchDict(VirtualDictKeys.FAVORITES) }
-                MainTab.DICTS.route
-            }
-            ACTION_SHORTCUT_STATS -> MainTab.STATS.route
-            ACTION_OPEN_SETTINGS -> MainTab.SETTINGS.route
-            else -> MainTab.HOME.route
+            ACTION_SHORTCUT_FAVORITES -> PendingNavTarget(
+                id = nextId,
+                route = AppRoutes.wordbookDetail(WordbookIds.DEFAULT_VOCAB),
+            )
+            ACTION_SHORTCUT_STATS -> PendingNavTarget(id = nextId, tab = MainTab.STATS)
+            ACTION_OPEN_SETTINGS -> PendingNavTarget(id = nextId, route = AppRoutes.SETTINGS)
+            else -> PendingNavTarget(id = nextId, tab = MainTab.HOME)
         }
     }
 
@@ -168,5 +192,13 @@ class MainActivity : ComponentActivity() {
         const val ACTION_SHORTCUT_TOGGLE_OVERLAY = "io.github.wordbar.SHORTCUT_TOGGLE_OVERLAY"
         const val ACTION_SHORTCUT_FAVORITES = "io.github.wordbar.SHORTCUT_FAVORITES"
         const val ACTION_SHORTCUT_STATS = "io.github.wordbar.SHORTCUT_STATS"
+
+        private val SHORTCUT_ACTIONS = setOf(
+            ACTION_RESUME_OVERLAY,
+            ACTION_OPEN_SETTINGS,
+            ACTION_SHORTCUT_TOGGLE_OVERLAY,
+            ACTION_SHORTCUT_FAVORITES,
+            ACTION_SHORTCUT_STATS,
+        )
     }
 }

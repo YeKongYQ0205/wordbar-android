@@ -1,60 +1,81 @@
 package io.github.wordbar.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import io.github.wordbar.model.ThemePreset
+import io.github.wordbar.model.ThemeMode
 
+internal val MinimalDarkColorScheme = darkColorScheme(
+    primary = Color(0xFF3A95EC),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF16293D),
+    onPrimaryContainer = Color(0xFF8CC4F8),
+    secondary = Color(0xFF8E97A8),
+    onSecondary = Color(0xFF0B0D10),
+    background = Color(0xFF0B0D10),
+    onBackground = Color(0xFFF2F4F8),
+    surface = Color(0xFF15181E),
+    onSurface = Color(0xFFF2F4F8),
+    surfaceVariant = Color(0xFF1E222B),
+    onSurfaceVariant = Color(0xFF8E97A8),
+    surfaceContainerLowest = Color(0xFF0B0D10),
+    surfaceContainerLow = Color(0xFF111419),
+    surfaceContainer = Color(0xFF15181E),
+    surfaceContainerHigh = Color(0xFF1A1E26),
+    surfaceContainerHighest = Color(0xFF1E222B),
+    outline = Color(0xFF343A47),
+    outlineVariant = Color(0xFF262B35),
+    error = Color(0xFFE55353),
+    onError = Color.White,
+)
+
+internal val MinimalLightColorScheme = lightColorScheme(
+    primary = Color(0xFF1F7AE0),
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFE6F0FC),
+    onPrimaryContainer = Color(0xFF1657A8),
+    secondary = Color(0xFF646E7F),
+    onSecondary = Color.White,
+    background = Color(0xFFF6F7F9),
+    onBackground = Color(0xFF14181F),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF14181F),
+    surfaceVariant = Color(0xFFECEFF4),
+    onSurfaceVariant = Color(0xFF646E7F),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainer = Color(0xFFF9FAFC),
+    surfaceContainerHigh = Color(0xFFF3F5F8),
+    surfaceContainerHighest = Color(0xFFECEFF4),
+    outline = Color(0xFFD0D6E0),
+    outlineVariant = Color(0xFFE3E7EE),
+    error = Color(0xFFD93B3B),
+    onError = Color.White,
+)
+
+/**
+ * Resolves whether dark mode should be active for the given [themeMode] and [systemDark] flag.
+ */
+fun resolveDarkTheme(themeMode: ThemeMode, systemDark: Boolean): Boolean = when (themeMode) {
+    ThemeMode.SYSTEM -> systemDark
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+}
+
+/**
+ * Minimalist dual-mode Material 3 theme for WordBar v2.0.
+ */
 @Composable
 fun WordBarTheme(
-    themePreset: ThemePreset = ThemePreset.BLUE,
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
     content: @Composable () -> Unit,
 ) {
-    val context = LocalContext.current
-    val palette = ThemePalette.resolve(themePreset, context)
-
-    val colorScheme = when {
-        themePreset == ThemePreset.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> darkColorScheme(
-            primary = palette.end,
-            onPrimary = Color.White,
-            primaryContainer = palette.start.copy(alpha = 0.28f),
-            onPrimaryContainer = Color(0xFFE6EEFF),
-            secondary = Color(0xFF8EA6D8),
-            background = Color(0xFF11151E),
-            surface = Color(0xFF181D29),
-            surfaceVariant = Color(0xFF232938),
-            onBackground = Color(0xFFECEFF6),
-            onSurface = Color(0xFFECEFF6),
-            onSurfaceVariant = Color(0xFFA0AAC0),
-        )
-        else -> lightColorScheme(
-            primary = palette.accent,
-            onPrimary = Color.White,
-            primaryContainer = palette.accent.copy(alpha = 0.13f),
-            onPrimaryContainer = palette.start,
-            secondary = Color(0xFF4F5D75),
-            background = Color(0xFFF3F6FB),
-            surface = Color(0xFFFFFFFF),
-            surfaceVariant = Color(0xFFEBF0F8),
-            onBackground = Color(0xFF1C2434),
-            onSurface = Color(0xFF1C2434),
-            onSurfaceVariant = Color(0xFF66738A),
-        )
-    }
-
+    val isDark = resolveDarkTheme(themeMode = themeMode, systemDark = isSystemInDarkTheme())
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = if (isDark) MinimalDarkColorScheme else MinimalLightColorScheme,
         content = content,
     )
 }
