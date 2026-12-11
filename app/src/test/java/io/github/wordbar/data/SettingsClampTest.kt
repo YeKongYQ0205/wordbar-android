@@ -23,7 +23,6 @@ class SettingsClampTest {
             fontSizeSp = 4,
             barOpacity = 0.1f,
             barWidthFraction = 0.2f,
-            dailyGoal = 1,
             overlayXFraction = -0.5f,
             overlayYPx = -100,
         ).clamped()
@@ -33,7 +32,6 @@ class SettingsClampTest {
         assertEquals(12, tooLow.fontSizeSp)
         assertEquals(0.50f, tooLow.barOpacity, 0.0001f)
         assertEquals(0.60f, tooLow.barWidthFraction, 0.0001f)
-        assertEquals(10, tooLow.dailyGoal)
         assertEquals(0.0f, tooLow.overlayXFraction, 0.0001f)
         assertEquals(0, tooLow.overlayYPx)
 
@@ -43,7 +41,6 @@ class SettingsClampTest {
             fontSizeSp = 48,
             barOpacity = 2.0f,
             barWidthFraction = 1.5f,
-            dailyGoal = 50_000,
             overlayXFraction = 3.0f,
         ).clamped()
 
@@ -52,12 +49,11 @@ class SettingsClampTest {
         assertEquals(22, tooHigh.fontSizeSp)
         assertEquals(1.00f, tooHigh.barOpacity, 0.0001f)
         assertEquals(0.98f, tooHigh.barWidthFraction, 0.0001f)
-        assertEquals(2000, tooHigh.dailyGoal)
         assertEquals(1.0f, tooHigh.overlayXFraction, 0.0001f)
     }
 
     @Test
-    fun barButtonsBitmaskRoundTripsV2BitsAndIgnoresLegacyKnownUnknownBits() {
+    fun barButtonsBitmaskRoundTripsV2BitsAndIgnoresReservedLegacyBits() {
         val custom = BarButtons(
             showPrev = true,
             showPause = false,
@@ -71,15 +67,12 @@ class SettingsClampTest {
         assertEquals(0, mask and (1 shl 3))
         assertEquals(0, mask and (1 shl 4))
         assertEquals(custom, BarButtons.fromMask(mask))
+        assertEquals(5, custom.enabledCount())
 
-        val legacyMaskWithKnownAndUnknown = mask or (1 shl 3) or (1 shl 4)
-        val decodedLegacy = BarButtons.fromMask(legacyMaskWithKnownAndUnknown)
+        val legacyMaskWithReservedBits = mask or (1 shl 3) or (1 shl 4)
+        val decodedLegacy = BarButtons.fromMask(legacyMaskWithReservedBits)
         assertEquals(custom, decodedLegacy)
-        assertFalse(decodedLegacy.showKnown)
-        assertFalse(decodedLegacy.showUnknown)
-
-        val withDeprecatedSet = BarButtons(showPause = true, showKnown = true, showUnknown = true)
-        assertEquals(0, withDeprecatedSet.toMask() and ((1 shl 3) or (1 shl 4)))
+        assertEquals(mask, decodedLegacy.toMask())
     }
 
     @Test
@@ -92,8 +85,7 @@ class SettingsClampTest {
         assertFalse(defaults.showSettings)
         assertTrue(defaults.showDock)
         assertFalse(defaults.showSpeak)
-        assertFalse(defaults.showKnown)
-        assertFalse(defaults.showUnknown)
+        assertEquals(3, defaults.enabledCount())
         assertEquals(defaults, BarButtons.fromMask(defaults.toMask()))
     }
 
@@ -123,15 +115,12 @@ class SettingsClampTest {
     }
 
     @Test
-    fun dataStorePreferenceMapperPersistsV2KeysAndStopsWritingDeprecatedKeys() {
+    fun dataStorePreferenceMapperPersistsV2KeysWithoutLegacyKeys() {
         val mutable = mutablePreferencesOf()
         val input = DisplaySettings(
             themeMode = ThemeMode.DARK,
             sessionMode = StudySessionMode.REVIEW,
             userNickname = "  AlexLearner  ",
-            skipKnown = false,
-            boostUnknown = true,
-            dailyGoal = 120,
         ).clamped()
 
         DataStoreSettingsRepository.writeDisplaySettings(mutable, input)
@@ -145,9 +134,6 @@ class SettingsClampTest {
         assertEquals(ThemeMode.DARK, loaded.themeMode)
         assertEquals(StudySessionMode.REVIEW, loaded.sessionMode)
         assertEquals("AlexLearner", loaded.userNickname)
-        assertEquals(DisplaySettings().skipKnown, loaded.skipKnown)
-        assertEquals(DisplaySettings().boostUnknown, loaded.boostUnknown)
-        assertEquals(DisplaySettings().dailyGoal, loaded.dailyGoal)
 
         val fallback = DataStoreSettingsRepository.readDisplaySettings(
             preferencesOf(

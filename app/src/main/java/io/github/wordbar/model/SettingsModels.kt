@@ -15,10 +15,6 @@ data class BarButtons(
     val showSettings: Boolean = false,
     val showDock: Boolean = true,
     val showSpeak: Boolean = false,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val showKnown: Boolean = false,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val showUnknown: Boolean = false,
 ) {
     fun enabledCount(): Int {
         var c = 0
@@ -48,10 +44,7 @@ data class BarButtons(
         private const val BIT_PREV = 1 shl 0
         private const val BIT_PAUSE = 1 shl 1
         private const val BIT_NEXT = 1 shl 2
-        @Suppress("unused")
-        private const val BIT_KNOWN = 1 shl 3
-        @Suppress("unused")
-        private const val BIT_UNKNOWN = 1 shl 4
+        // Bits 3 and 4 remain unused so persisted legacy bitmasks decode cleanly.
         private const val BIT_FAVORITE = 1 shl 5
         private const val BIT_SETTINGS = 1 shl 6
         private const val BIT_DOCK = 1 shl 7
@@ -67,8 +60,6 @@ data class BarButtons(
             showSettings = (mask and BIT_SETTINGS) != 0,
             showDock = (mask and BIT_DOCK) != 0,
             showSpeak = (mask and BIT_SPEAK) != 0,
-            showKnown = false,
-            showUnknown = false,
         )
     }
 }
@@ -100,12 +91,6 @@ data class DisplaySettings(
     val lockPosition: Boolean = false,
     val bootReminder: Boolean = false,
     val lastWordId: Long = -1L,
-    @Deprecated("v1 bridge — remove in Task 2.2/4.3")
-    val skipKnown: Boolean = true,
-    @Deprecated("v1 bridge — remove in Task 2.2/4.3")
-    val boostUnknown: Boolean = false,
-    @Deprecated("v1 bridge — remove in Task 2.2/4.3")
-    val dailyGoal: Int = 50,
 ) {
     fun clamped(): DisplaySettings = copy(
         staySec = staySec.coerceIn(2, 60),
@@ -115,7 +100,6 @@ data class DisplaySettings(
         fontSizeSp = fontSizeSp.coerceIn(12, 22),
         barOpacity = barOpacity.coerceIn(0.50f, 1.00f),
         barWidthFraction = barWidthFraction.coerceIn(0.60f, 0.98f),
-        dailyGoal = dailyGoal.coerceIn(10, 2000),
         overlayXFraction = overlayXFraction.coerceIn(0.0f, 1.0f),
         overlayYPx = overlayYPx.coerceAtLeast(0),
     )

@@ -135,11 +135,11 @@ class SearchAndBackupMergerTest {
     fun mergeDailyStatsTakesMaxOfAllStudyCounters() {
         val mergedDaily = BackupMerger.mergeDailyStats(
             local = listOf(
-                DailyStat("2026-12-10", shownCount = 50, markedCount = 4, learnedCount = 6, reviewedCount = 12, studySeconds = 300),
+                DailyStat("2026-12-10", learnedCount = 6, reviewedCount = 12, studySeconds = 300, shownCount = 50),
             ),
             incoming = listOf(
-                DailyStat("2026-12-09", shownCount = 20, markedCount = 2, learnedCount = 3, reviewedCount = 4, studySeconds = 120),
-                DailyStat("2026-12-10", shownCount = 30, markedCount = 9, learnedCount = 9, reviewedCount = 8, studySeconds = 540),
+                DailyStat("2026-12-09", learnedCount = 3, reviewedCount = 4, studySeconds = 120, shownCount = 20),
+                DailyStat("2026-12-10", learnedCount = 9, reviewedCount = 8, studySeconds = 540, shownCount = 30),
             ),
         )
         assertEquals(2, mergedDaily.size)
@@ -149,8 +149,6 @@ class SearchAndBackupMergerTest {
         assertEquals(9, mergedDaily[1].learnedCount)
         assertEquals(12, mergedDaily[1].reviewedCount)
         assertEquals(540, mergedDaily[1].studySeconds)
-        @Suppress("DEPRECATION")
-        assertEquals(9, mergedDaily[1].markedCount)
     }
 
     @Test
@@ -246,6 +244,23 @@ class SearchAndBackupMergerTest {
         val wb3 = merged.first { it.id == "wb_3" }
         assertEquals("听力专项", wb3.name)
         assertEquals(listOf(WordbookBackupEntry("theta", 800L)), wb3.entries)
+
+        // Whitespace-padded default_vocab id with isDefault=false still routes into default_vocab
+        val paddedDefault = BackupMerger.mergeWordbooks(
+            local = emptyList(),
+            incoming = listOf(
+                WordbookBackupItem(
+                    id = "  ${WordbookIds.DEFAULT_VOCAB}  ",
+                    name = "ignored_custom_name",
+                    isDefault = false,
+                    entries = listOf(WordbookBackupEntry("iota", addedMillis = 900L)),
+                ),
+            ),
+        )
+        assertEquals(1, paddedDefault.size)
+        assertEquals(WordbookIds.DEFAULT_VOCAB, paddedDefault[0].id)
+        assertTrue(paddedDefault[0].isDefault)
+        assertEquals(listOf(WordbookBackupEntry("iota", 900L)), paddedDefault[0].entries)
 
         // Even when both sides are empty, default_vocab is guaranteed
         val emptyMerged = BackupMerger.mergeWordbooks(emptyList(), emptyList())

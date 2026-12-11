@@ -6,7 +6,6 @@ import io.github.wordbar.model.DailyStat
 import io.github.wordbar.model.DisplayMode
 import io.github.wordbar.model.DisplaySettings
 import io.github.wordbar.model.ExamItem
-import io.github.wordbar.model.MasteryStatus
 import io.github.wordbar.model.PlayOrder
 import io.github.wordbar.model.SentenceItem
 import io.github.wordbar.model.StatsCalculator
@@ -68,7 +67,6 @@ data class FullBackupData(
 )
 
 object BackupMerger {
-    @Suppress("DEPRECATION")
     fun mergeProgress(
         local: List<WordProgress>,
         incoming: List<WordProgress>,
@@ -77,7 +75,7 @@ object BackupMerger {
         fun accept(raw: WordProgress) {
             val key = raw.wordLower.trim().lowercase()
             if (key.isEmpty()) return
-            val item = raw.copy(
+            val item = WordProgress(
                 wordLower = key,
                 learnedDate = raw.learnedDate?.trim()?.takeIf { it.isNotEmpty() },
                 learnedMillis = raw.learnedMillis.coerceAtLeast(0L),
@@ -96,30 +94,12 @@ object BackupMerger {
                 )
                 val mergedLastReviewed = max(existing.lastReviewedMillis, item.lastReviewedMillis)
                 val mergedSeen = max(existing.seenCount, item.seenCount)
-                val mergedFav = existing.isFavorite || item.isFavorite
-                val mergedStreak = max(existing.unknownStreak, item.unknownStreak)
-                val mergedMastery = when {
-                    winnerDate != null -> MasteryStatus.KNOWN
-                    existing.mastery == MasteryStatus.KNOWN || item.mastery == MasteryStatus.KNOWN -> MasteryStatus.KNOWN
-                    existing.mastery == MasteryStatus.UNKNOWN || item.mastery == MasteryStatus.UNKNOWN -> MasteryStatus.UNKNOWN
-                    else -> MasteryStatus.NEW
-                }
-                val mergedUpdated = maxOf(
-                    winnerMillis,
-                    mergedLastReviewed,
-                    existing.lastUpdatedMillis,
-                    item.lastUpdatedMillis,
-                )
                 merged[key] = WordProgress(
                     wordLower = key,
                     learnedDate = winnerDate,
                     learnedMillis = winnerMillis,
                     lastReviewedMillis = mergedLastReviewed,
                     seenCount = mergedSeen,
-                    mastery = mergedMastery,
-                    isFavorite = mergedFav,
-                    unknownStreak = mergedStreak,
-                    lastUpdatedMillis = mergedUpdated,
                 )
             }
         }
@@ -128,7 +108,6 @@ object BackupMerger {
         return merged.values.toList()
     }
 
-    @Suppress("DEPRECATION")
     fun mergeDailyStats(
         local: List<DailyStat>,
         incoming: List<DailyStat>,
@@ -139,11 +118,10 @@ object BackupMerger {
             if (key.isEmpty()) return
             val stat = DailyStat(
                 dateKey = key,
-                shownCount = raw.shownCount.coerceAtLeast(0),
-                markedCount = raw.markedCount.coerceAtLeast(0),
                 learnedCount = raw.learnedCount.coerceAtLeast(0),
                 reviewedCount = raw.reviewedCount.coerceAtLeast(0),
                 studySeconds = raw.studySeconds.coerceAtLeast(0),
+                shownCount = raw.shownCount.coerceAtLeast(0),
             )
             val existing = merged[key]
             merged[key] = if (existing == null) {
@@ -151,11 +129,10 @@ object BackupMerger {
             } else {
                 DailyStat(
                     dateKey = key,
-                    shownCount = max(existing.shownCount, stat.shownCount),
-                    markedCount = max(existing.markedCount, stat.markedCount),
                     learnedCount = max(existing.learnedCount, stat.learnedCount),
                     reviewedCount = max(existing.reviewedCount, stat.reviewedCount),
                     studySeconds = max(existing.studySeconds, stat.studySeconds),
+                    shownCount = max(existing.shownCount, stat.shownCount),
                 )
             }
         }
@@ -190,11 +167,11 @@ object BackupMerger {
         }
 
         fun accept(book: WordbookBackupItem) {
-            if (book.isDefault || book.id == WordbookIds.DEFAULT_VOCAB) {
+            val trimmedId = book.id.trim()
+            if (book.isDefault || trimmedId == WordbookIds.DEFAULT_VOCAB) {
                 mergeEntries(defaultEntries, book.entries)
                 return
             }
-            val trimmedId = book.id.trim()
             val trimmedName = book.name.trim()
             if (trimmedId.isEmpty() || trimmedName.isEmpty()) return
             val nameKey = trimmedName.lowercase()
@@ -386,8 +363,6 @@ object DictImporterExporter {
         val staySec: Int = 10,
         val scrollSpeedDp: Int = 55,
         val playOrder: String = PlayOrder.RAND.name,
-        val skipKnown: Boolean = true,
-        val boostUnknown: Boolean = false,
         val autoSpeak: Boolean = false,
         val tapToSpeak: Boolean = false,
         val accent: String = Accent.US.name,
@@ -400,7 +375,6 @@ object DictImporterExporter {
         val barOpacity: Float = 0.92f,
         val barWidthFraction: Float = 0.86f,
         val barButtonsMask: Int = BarButtons.DEFAULT.toMask(),
-        val dailyGoal: Int = 50,
         val autoDockLandscape: Boolean = true,
         val lockPosition: Boolean = false,
         val bootReminder: Boolean = false,
@@ -677,10 +651,9 @@ object DictImporterExporter {
             dailyStats = dailyStats.mapNotNull {
                 val key = it.dateKey.trim()
                 if (key.isEmpty()) return@mapNotNull null
-                @Suppress("DEPRECATION")
                 BackupDailyItemV3(
                     dateKey = key,
-                    learnedCount = max(it.learnedCount, it.markedCount).coerceAtLeast(0),
+                    learnedCount = it.learnedCount.coerceAtLeast(0),
                     reviewedCount = it.reviewedCount.coerceAtLeast(0),
                     studySeconds = it.studySeconds.coerceAtLeast(0),
                     shownCount = it.shownCount.coerceAtLeast(0),
@@ -1080,7 +1053,6 @@ object DictImporterExporter {
         ).clamped()
     }
 
-    @Suppress("DEPRECATION")
     private fun BackupSettingsItem.toDisplaySettings(): DisplaySettings {
         val d = DisplaySettings()
         return DisplaySettings(
@@ -1089,8 +1061,6 @@ object DictImporterExporter {
             staySec = staySec,
             scrollSpeedDp = scrollSpeedDp,
             playOrder = enumOrDefault(playOrder, d.playOrder),
-            skipKnown = skipKnown,
-            boostUnknown = boostUnknown,
             autoSpeak = autoSpeak,
             tapToSpeak = tapToSpeak,
             accent = enumOrDefault(accent, d.accent),
@@ -1103,7 +1073,6 @@ object DictImporterExporter {
             barOpacity = barOpacity,
             barWidthFraction = barWidthFraction,
             barButtons = BarButtons.fromMask(barButtonsMask),
-            dailyGoal = dailyGoal,
             autoDockLandscape = autoDockLandscape,
             lockPosition = lockPosition,
             bootReminder = bootReminder,

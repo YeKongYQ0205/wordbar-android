@@ -2,25 +2,6 @@ package io.github.wordbar.model
 
 import kotlinx.serialization.Serializable
 
-@Deprecated("v1 bridge — remove in Task 4.3")
-object VirtualDictKeys {
-    const val DUE_REVIEW = "@DUE"
-    const val FAVORITES = "@FAV"
-    const val UNKNOWN = "@UNKNOWN"
-    const val KNOWN = "@KNOWN"
-
-    fun isVirtual(key: String): Boolean =
-        key == DUE_REVIEW || key == FAVORITES || key == UNKNOWN || key == KNOWN
-
-    fun displayName(key: String): String = when (key) {
-        DUE_REVIEW -> "今日待复习"
-        FAVORITES -> "收藏夹"
-        UNKNOWN -> "不熟悉词本"
-        KNOWN -> "已认识词本"
-        else -> key
-    }
-}
-
 object WordbookIds {
     const val DEFAULT_VOCAB = "default_vocab"
     const val DEFAULT_VOCAB_NAME = "生词本"
@@ -90,8 +71,6 @@ data class DictMeta(
     val totalCount: Int,
     val learnedCount: Int = 0,
     val isCustom: Boolean = false,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val knownCount: Int = learnedCount,
 ) {
     val unlearnedCount: Int
         get() = (totalCount - learnedCount).coerceAtLeast(0)

@@ -3,13 +3,6 @@ package io.github.wordbar.model
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-@Deprecated("v1 bridge — remove in Task 4.3")
-enum class MasteryStatus {
-    NEW,
-    UNKNOWN,
-    KNOWN,
-}
-
 data class DateWordCount(
     val dateKey: String,
     val count: Int,
@@ -31,47 +24,17 @@ data class WordProgress(
     val learnedMillis: Long = 0L,
     val lastReviewedMillis: Long = 0L,
     val seenCount: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val mastery: MasteryStatus = MasteryStatus.NEW,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val isFavorite: Boolean = false,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val unknownStreak: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val lastUpdatedMillis: Long = 0L,
 ) {
     val isLearned: Boolean
         get() = !learnedDate.isNullOrBlank()
-
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    constructor(
-        wordLower: String,
-        v1Mastery: MasteryStatus,
-        isFavorite: Boolean = false,
-        seenCount: Int = 0,
-        unknownStreak: Int = 0,
-        lastUpdatedMillis: Long = 0L,
-    ) : this(
-        wordLower = wordLower,
-        learnedDate = null,
-        learnedMillis = 0L,
-        lastReviewedMillis = 0L,
-        seenCount = seenCount,
-        mastery = v1Mastery,
-        isFavorite = isFavorite,
-        unknownStreak = unknownStreak,
-        lastUpdatedMillis = lastUpdatedMillis,
-    )
 }
 
 data class DailyStat(
     val dateKey: String, // YYYY-MM-DD
-    val shownCount: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val markedCount: Int = 0,
     val learnedCount: Int = 0,
     val reviewedCount: Int = 0,
     val studySeconds: Int = 0,
+    val shownCount: Int = 0,
 )
 
 data class StatsSummary(
@@ -82,24 +45,6 @@ data class StatsSummary(
     val todayStudySeconds: Int = 0,
     val totalStudySeconds: Int = 0,
     val totalLearnedWords: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val todayShown: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val todayMarked: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val totalShown: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val totalMarked: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val knownCount: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val unknownCount: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val favoriteCount: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val touchedCount: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 4.3")
-    val dueCount: Int = 0,
 )
 
 object StatsCalculator {
@@ -112,7 +57,6 @@ object StatsCalculator {
         progressList: List<WordProgress>,
         today: LocalDate = LocalDate.now(),
         rangeDays: Int = 7,
-        @Suppress("UNUSED_PARAMETER") nowMillis: Long = System.currentTimeMillis(),
     ): StatsSummary {
         val safeRange = rangeDays.coerceIn(1, 365)
         val byDate = dailyStats.associateBy { it.dateKey }
@@ -130,8 +74,7 @@ object StatsCalculator {
             val active = stat != null && (
                 stat.learnedCount > 0 ||
                     stat.reviewedCount > 0 ||
-                    stat.shownCount > 0 ||
-                    stat.markedCount > 0
+                    stat.shownCount > 0
                 )
             if (active) {
                 streak++
@@ -141,22 +84,8 @@ object StatsCalculator {
         }
 
         val todayStat = byDate[formatDate(today)] ?: DailyStat(formatDate(today))
-        val totalShown = dailyStats.sumOf { it.shownCount }
-        val totalMarked = dailyStats.sumOf { it.markedCount }
         val totalStudySeconds = dailyStats.sumOf { it.studySeconds }
         val totalLearnedWords = progressList.count { it.isLearned }
-
-        var known = 0
-        var unknown = 0
-        var favorite = 0
-        for (p in progressList) {
-            when (p.mastery) {
-                MasteryStatus.KNOWN -> known++
-                MasteryStatus.UNKNOWN -> unknown++
-                MasteryStatus.NEW -> Unit
-            }
-            if (p.isFavorite) favorite++
-        }
 
         return StatsSummary(
             days = days,
@@ -166,15 +95,6 @@ object StatsCalculator {
             todayStudySeconds = todayStat.studySeconds,
             totalStudySeconds = totalStudySeconds,
             totalLearnedWords = totalLearnedWords,
-            todayShown = todayStat.shownCount,
-            todayMarked = todayStat.markedCount,
-            totalShown = totalShown,
-            totalMarked = totalMarked,
-            knownCount = known,
-            unknownCount = unknown,
-            favoriteCount = favorite,
-            touchedCount = progressList.size,
-            dueCount = 0,
         )
     }
 }

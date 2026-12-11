@@ -1,12 +1,12 @@
 package io.github.wordbar.data
 
 import io.github.wordbar.model.DailyStat
-import io.github.wordbar.model.VirtualDictKeys
 import io.github.wordbar.model.WordProgress
 import io.github.wordbar.model.WordbookIds
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,30 +33,23 @@ class RoomWordRepositoryTest {
     }
 
     @Test
-    fun toggleFavoriteDelegatesToDefaultVocabWithoutMutatingProgressOrDailyStats() = runTest {
+    fun toggleDefaultFavoriteUpdatesDefaultVocabWithoutMutatingProgressOrDailyStats() = runTest {
         val repo = RoomWordRepository(InMemoryCatalogDao(), InMemoryUserDao())
 
-        @Suppress("DEPRECATION")
-        val favOn = repo.toggleFavorite("inspect", nowMillis = 1000L)
-        @Suppress("DEPRECATION")
-        assertTrue(favOn.isFavorite)
-        assertEquals(0, favOn.seenCount)
-        assertNull(favOn.learnedDate)
+        val favOn = repo.toggleDefaultFavorite("inspect", nowMillis = 1000L)
+        assertTrue(favOn)
         assertTrue(repo.isWordInDefaultVocab("inspect"))
         assertNull(repo.getProgress("inspect"))
         assertTrue(repo.getAllDailyStats().isEmpty())
 
-        @Suppress("DEPRECATION")
-        val favOff = repo.toggleFavorite("inspect", nowMillis = 2000L)
-        @Suppress("DEPRECATION")
-        assertFalse(favOff.isFavorite)
-        assertEquals(0, favOff.seenCount)
+        val favOff = repo.toggleDefaultFavorite("inspect", nowMillis = 2000L)
+        assertFalse(favOff)
         assertFalse(repo.isWordInDefaultVocab("inspect"))
         assertTrue(repo.getAllDailyStats().isEmpty())
     }
 
     @Test
-    fun searchWordsFiltersOutJsonKeyFalsePositivesAndSupportsVirtualScope() = runTest {
+    fun searchWordsFiltersOutJsonKeyFalsePositives() = runTest {
         val repo = RoomWordRepository(InMemoryCatalogDao(), InMemoryUserDao())
 
         val posHits = repo.searchWords("pos")
@@ -65,10 +58,49 @@ class RoomWordRepositoryTest {
         val substrHits = repo.searchWords("spect")
         assertEquals(listOf("inspect"), substrHits.map { it.wordLower })
 
-        repo.toggleDefaultFavorite("vivid", nowMillis = 1000L)
-        @Suppress("DEPRECATION")
-        val favOnly = repo.searchWords("生", dictKey = VirtualDictKeys.FAVORITES)
-        assertEquals(listOf("vivid"), favOnly.map { it.wordLower })
+        val cnHits = repo.searchWords("生")
+        assertEquals(listOf("vivid"), cnHits.map { it.wordLower })
+    }
+
+    @Test
+    fun repositoryClampsNegativeMillisAndGuardsBlankDateKeys() = runTest {
+        val repo = RoomWordRepository(InMemoryCatalogDao(), InMemoryUserDao())
+
+        val learned = repo.markWordLearned("inspect", dateKey = "   ", nowMillis = -500L)
+        assertEquals(0L, learned.learnedMillis)
+        assertFalse(learned.learnedDate.isNullOrBlank())
+
+        val reviewed = repo.recordWordReviewed("inspect", dateKey = "", nowMillis = -120L)
+        assertEquals(0L, reviewed.lastReviewedMillis)
+        assertEquals(0L, reviewed.learnedMillis)
+
+        val beforeStats = repo.getAllDailyStats()
+        repo.addStudySeconds(60, dateKey = "   ")
+        assertEquals(beforeStats, repo.getAllDailyStats())
+        assertNull(repo.getTodayDailyStat("   "))
+
+        repo.restoreLearningData(
+            progress = listOf(
+                WordProgress(
+                    wordLower = "vivid",
+                    learnedDate = "2026-12-10",
+                    learnedMillis = -999L,
+                    lastReviewedMillis = -50L,
+                    seenCount = -3,
+                ),
+            ),
+            dailyStats = listOf(
+                DailyStat(dateKey = "   ", learnedCount = 10),
+                DailyStat(dateKey = "2026-12-10", learnedCount = 2, reviewedCount = 1, studySeconds = 60, shownCount = 3),
+            ),
+            mode = RestoreMode.OVERWRITE,
+        )
+        val restored = repo.getProgress("vivid")
+        assertNotNull(restored)
+        assertEquals(0L, restored?.learnedMillis)
+        assertEquals(0L, restored?.lastReviewedMillis)
+        assertEquals(0, restored?.seenCount)
+        assertEquals(listOf("2026-12-10"), repo.getAllDailyStats().map { it.dateKey })
     }
 
     @Test
@@ -76,29 +108,37 @@ class RoomWordRepositoryTest {
         val repo = RoomWordRepository(InMemoryCatalogDao(), InMemoryUserDao())
         repo.markWordLearned("inspect", dateKey = "2026-12-10", nowMillis = 5000L)
         repo.addStudySeconds(90, dateKey = "2026-12-10")
-        @Suppress("DEPRECATION")
-        repo.incrementShown(dateKey = "2026-12-10", delta = 40)
 
-        // Merge keeps existing learned progress for 'inspect', adds 'vivid' + favorite, and takes max per-date metrics
+        // Merge keeps existing learned progress for 'inspect', adds 'vivid' + default_vocab, and takes max per-date metrics
         repo.restoreLearningData(
-            progress = listOf(
-                WordProgress(wordLower = "inspect", learnedDate = null, lastReviewedMillis = 1000L, seenCount = 1),
-                WordProgress(
-                    wordLower = "vivid",
-                    learnedDate = "2026-12-09",
-                    learnedMillis = 2000L,
-                    seenCount = 2,
-                    isFavorite = true,
+            backup = FullBackupData(
+                progress = listOf(
+                    WordProgress(wordLower = "inspect", learnedDate = null, lastReviewedMillis = 1000L, seenCount = 1),
+                    WordProgress(
+                        wordLower = "vivid",
+                        learnedDate = "2026-12-09",
+                        learnedMillis = 2000L,
+                        seenCount = 2,
+                    ),
                 ),
-            ),
-            dailyStats = listOf(
-                DailyStat(
-                    dateKey = "2026-12-10",
-                    shownCount = 15,
-                    learnedCount = 9,
-                    reviewedCount = 4,
-                    studySeconds = 240,
+                dailyStats = listOf(
+                    DailyStat(
+                        dateKey = "2026-12-10",
+                        learnedCount = 9,
+                        reviewedCount = 4,
+                        studySeconds = 240,
+                        shownCount = 15,
+                    ),
                 ),
+                wordbooks = listOf(
+                    WordbookBackupItem(
+                        id = WordbookIds.DEFAULT_VOCAB,
+                        name = WordbookIds.DEFAULT_VOCAB_NAME,
+                        isDefault = true,
+                        entries = listOf(WordbookBackupEntry("vivid", addedMillis = 2000L)),
+                    ),
+                ),
+                isLegacyWordbookFormat = false,
             ),
             mode = RestoreMode.MERGE_LATEST,
         )
@@ -106,26 +146,25 @@ class RoomWordRepositoryTest {
         assertEquals("2026-12-09", repo.getProgress("vivid")?.learnedDate)
         assertTrue(repo.isWordInDefaultVocab("vivid"))
         val mergedDay = repo.getAllDailyStats().associateBy { it.dateKey }["2026-12-10"]
-        assertEquals(41, mergedDay?.shownCount)
+        assertEquals(15, mergedDay?.shownCount)
         assertEquals(9, mergedDay?.learnedCount)
         assertEquals(4, mergedDay?.reviewedCount)
         assertEquals(240, mergedDay?.studySeconds)
 
-        // Overwrite replaces progress & daily_stats cleanly while keeping wordbooks intact
+        // Overwrite replaces progress & daily_stats cleanly while keeping default wordbook intact
         repo.restoreLearningData(
             progress = listOf(
                 WordProgress(wordLower = "vivid", learnedDate = null, lastReviewedMillis = 3000L, seenCount = 1),
             ),
             dailyStats = listOf(
-                DailyStat(dateKey = "2026-12-10", shownCount = 5, learnedCount = 1, reviewedCount = 2, studySeconds = 60),
+                DailyStat(dateKey = "2026-12-10", learnedCount = 1, reviewedCount = 2, studySeconds = 60, shownCount = 5),
             ),
             mode = RestoreMode.OVERWRITE,
         )
         assertNull(repo.getProgress("inspect"))
         assertNull(repo.getProgress("vivid")?.learnedDate)
         assertEquals(3000L, repo.getProgress("vivid")?.lastReviewedMillis)
-        @Suppress("DEPRECATION")
-        assertEquals(5, repo.getTodayShown("2026-12-10"))
+        assertEquals(5, repo.getTodayDailyStat("2026-12-10")?.shownCount)
         assertTrue(repo.getAllWordbooks().any { it.id == WordbookIds.DEFAULT_VOCAB })
     }
 

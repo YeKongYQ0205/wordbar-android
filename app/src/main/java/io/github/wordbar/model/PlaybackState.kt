@@ -16,12 +16,4 @@ data class PlaybackSnapshot(
     val isPaused: Boolean = false,
     val isOverlayRunning: Boolean = false,
     val toastMessage: String? = null,
-    @Deprecated("v1 bridge — remove in Task 2.2/2.3")
-    val currentProgress: WordProgress? = null,
-    @Deprecated("v1 bridge — remove in Task 2.2/2.3")
-    val todayShown: Int = 0,
-    @Deprecated("v1 bridge — remove in Task 2.2/2.3")
-    val dailyGoal: Int = 50,
-    @Deprecated("v1 bridge — remove in Task 2.2/2.3")
-    val canUndoMark: Boolean = false,
 )

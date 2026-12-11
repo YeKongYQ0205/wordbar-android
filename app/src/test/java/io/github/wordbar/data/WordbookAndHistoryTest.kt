@@ -310,12 +310,21 @@ class WordbookAndHistoryTest {
         assertEquals(2, exportedBooks.size)
         assertEquals(listOf("vivid" to 200L), exportedEntries[customWb.id])
 
-        // Legacy restore with isFavorite adds to default_vocab while preserving existing custom wordbooks
+        // Legacy restore adds default_vocab favorites while preserving existing custom wordbooks
         repo.restoreLearningData(
-            progress = listOf(
-                WordProgress(wordLower = "inspect", learnedDate = null, isFavorite = true, seenCount = 0),
+            backup = FullBackupData(
+                progress = emptyList(),
+                dailyStats = emptyList(),
+                wordbooks = listOf(
+                    WordbookBackupItem(
+                        id = WordbookIds.DEFAULT_VOCAB,
+                        name = WordbookIds.DEFAULT_VOCAB_NAME,
+                        isDefault = true,
+                        entries = listOf(WordbookBackupEntry("inspect", addedMillis = 300L)),
+                    ),
+                ),
+                isLegacyWordbookFormat = true,
             ),
-            dailyStats = emptyList(),
             mode = RestoreMode.OVERWRITE,
         )
         assertTrue(repo.isWordInDefaultVocab("inspect"))

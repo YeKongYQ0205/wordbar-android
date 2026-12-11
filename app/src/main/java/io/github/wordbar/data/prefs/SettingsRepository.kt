@@ -86,10 +86,6 @@ class DataStoreSettingsRepository(
         private val KEY_SPEED = intPreferencesKey("scroll_speed_dp")
         private val KEY_ORDER = stringPreferencesKey("play_order")
         private val KEY_SESSION_MODE = stringPreferencesKey("session_mode")
-        @Suppress("unused")
-        private val KEY_SKIP_KNOWN = booleanPreferencesKey("skip_known")
-        @Suppress("unused")
-        private val KEY_BOOST_UNKNOWN = booleanPreferencesKey("boost_unknown")
         private val KEY_AUTO_SPEAK = booleanPreferencesKey("auto_speak")
         private val KEY_TAP_SPEAK = booleanPreferencesKey("tap_to_speak")
         private val KEY_ACCENT = stringPreferencesKey("accent")
@@ -104,8 +100,6 @@ class DataStoreSettingsRepository(
         private val KEY_OPACITY = floatPreferencesKey("bar_opacity")
         private val KEY_WIDTH_FRAC = floatPreferencesKey("bar_width_fraction")
         private val KEY_BTN_MASK = intPreferencesKey("bar_buttons_mask")
-        @Suppress("unused")
-        private val KEY_DAILY_GOAL = intPreferencesKey("daily_goal")
         private val KEY_POS_X_FRAC = floatPreferencesKey("overlay_x_fraction")
         private val KEY_POS_Y_PX = intPreferencesKey("overlay_y_px")
         private val KEY_AUTO_DOCK_LAND = booleanPreferencesKey("auto_dock_landscape")
@@ -122,8 +116,6 @@ class DataStoreSettingsRepository(
                 scrollSpeedDp = prefs[KEY_SPEED] ?: defaults.scrollSpeedDp,
                 playOrder = enumOrDefault(prefs[KEY_ORDER], defaults.playOrder),
                 sessionMode = enumOrDefault(prefs[KEY_SESSION_MODE], defaults.sessionMode),
-                skipKnown = prefs[KEY_SKIP_KNOWN] ?: defaults.skipKnown,
-                boostUnknown = prefs[KEY_BOOST_UNKNOWN] ?: defaults.boostUnknown,
                 autoSpeak = prefs[KEY_AUTO_SPEAK] ?: defaults.autoSpeak,
                 tapToSpeak = prefs[KEY_TAP_SPEAK] ?: defaults.tapToSpeak,
                 accent = enumOrDefault(prefs[KEY_ACCENT], defaults.accent),
@@ -138,7 +130,6 @@ class DataStoreSettingsRepository(
                 barOpacity = prefs[KEY_OPACITY] ?: defaults.barOpacity,
                 barWidthFraction = prefs[KEY_WIDTH_FRAC] ?: defaults.barWidthFraction,
                 barButtons = prefs[KEY_BTN_MASK]?.let { BarButtons.fromMask(it) } ?: defaults.barButtons,
-                dailyGoal = prefs[KEY_DAILY_GOAL] ?: defaults.dailyGoal,
                 overlayXFraction = prefs[KEY_POS_X_FRAC] ?: defaults.overlayXFraction,
                 overlayYPx = prefs[KEY_POS_Y_PX] ?: defaults.overlayYPx,
                 autoDockLandscape = prefs[KEY_AUTO_DOCK_LAND] ?: defaults.autoDockLandscape,

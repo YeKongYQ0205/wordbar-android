@@ -9,7 +9,6 @@ import io.github.wordbar.model.ActiveBookProgress
 import io.github.wordbar.model.DailyStat
 import io.github.wordbar.model.DictMeta
 import io.github.wordbar.model.DisplaySettings
-import io.github.wordbar.model.MasteryStatus
 import io.github.wordbar.model.PlayOrder
 import io.github.wordbar.model.StatsCalculator
 import io.github.wordbar.model.StatsSummary
@@ -575,13 +574,7 @@ class WordPlaybackCoordinatorTest {
             val bookWords = words.filter { it.dictKey == resolvedKey }
             val ids = bookWords.map { it.id }.toLongArray()
             val pById = bookWords.mapNotNull { w ->
-                val prog = progressMap.value[w.wordLower]
-                val isFav = w.wordLower in defaultVocabSet.value
-                when {
-                    prog != null -> w.id to prog.copy(isFavorite = isFav)
-                    isFav -> w.id to WordProgress(wordLower = w.wordLower, isFavorite = true)
-                    else -> null
-                }
+                progressMap.value[w.wordLower]?.let { w.id to it }
             }.toMap()
             return DictPool(resolvedKey, bookNames[resolvedKey] ?: resolvedKey, ids, pById)
         }
@@ -603,12 +596,10 @@ class WordPlaybackCoordinatorTest {
             words.filter { it.wordLower.contains(query.lowercase()) }.take(limit)
 
         override suspend fun getProgress(wordLower: String): WordProgress? =
-            progressMap.value[wordLower.lowercase()]?.let {
-                it.copy(isFavorite = wordLower.lowercase() in defaultVocabSet.value)
-            }
+            progressMap.value[wordLower.lowercase()]
 
         override suspend fun getAllProgress(): List<WordProgress> =
-            progressMap.value.values.map { it.copy(isFavorite = it.wordLower in defaultVocabSet.value) }
+            progressMap.value.values.toList()
 
         override suspend fun markWordLearned(
             wordLower: String,
@@ -618,7 +609,7 @@ class WordPlaybackCoordinatorTest {
             val key = wordLower.trim().lowercase()
             val existing = progressMap.value[key]
             if (existing != null && existing.isLearned) {
-                return existing.copy(isFavorite = key in defaultVocabSet.value)
+                return existing
             }
             val updated = WordProgress(
                 wordLower = key,
@@ -626,7 +617,6 @@ class WordPlaybackCoordinatorTest {
                 learnedMillis = nowMillis,
                 lastReviewedMillis = existing?.lastReviewedMillis ?: 0L,
                 seenCount = (existing?.seenCount ?: 0) + 1,
-                isFavorite = key in defaultVocabSet.value,
             )
             progressMap.value = progressMap.value + (key to updated)
             val stat = dailyMap.value[dateKey] ?: DailyStat(dateKey)
@@ -652,7 +642,6 @@ class WordPlaybackCoordinatorTest {
                 learnedMillis = existing?.learnedMillis ?: 0L,
                 lastReviewedMillis = nowMillis,
                 seenCount = (existing?.seenCount ?: 0) + 1,
-                isFavorite = key in defaultVocabSet.value,
             )
             progressMap.value = progressMap.value + (key to updated)
             val stat = dailyMap.value[dateKey] ?: DailyStat(dateKey)
@@ -686,30 +675,6 @@ class WordPlaybackCoordinatorTest {
         }
 
         override suspend fun getTodayDailyStat(dateKey: String): DailyStat? = dailyMap.value[dateKey]
-
-        @Deprecated("v1 bridge — remove in Task 4.3")
-        @Suppress("DEPRECATION")
-        override suspend fun markMastery(wordLower: String, status: MasteryStatus, nowMillis: Long): WordProgress {
-            val k = wordLower.lowercase()
-            val cur = progressMap.value[k] ?: WordProgress(k)
-            val upd = cur.copy(mastery = status, seenCount = cur.seenCount + 1, lastUpdatedMillis = nowMillis)
-            progressMap.value = progressMap.value + (k to upd)
-            return upd
-        }
-
-        @Deprecated("v1 bridge — remove in Task 4.3")
-        @Suppress("DEPRECATION")
-        override suspend fun toggleFavorite(wordLower: String, nowMillis: Long): WordProgress {
-            val k = wordLower.lowercase()
-            val nowFav = toggleDefaultFavorite(k, nowMillis)
-            return progressMap.value[k]?.copy(isFavorite = nowFav) ?: WordProgress(k, isFavorite = nowFav)
-        }
-
-        @Deprecated("v1 bridge — remove in Task 4.3")
-        override suspend fun incrementShown(dateKey: String, delta: Int) {
-            val cur = dailyMap.value[dateKey] ?: DailyStat(dateKey)
-            dailyMap.value = dailyMap.value + (dateKey to cur.copy(shownCount = cur.shownCount + delta))
-        }
 
         override suspend fun getStatsSummary(rangeDays: Int, today: LocalDate): StatsSummary {
             fullStatsCalls++

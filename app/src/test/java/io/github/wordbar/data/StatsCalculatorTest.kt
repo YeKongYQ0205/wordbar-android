@@ -2,9 +2,11 @@ package io.github.wordbar.data
 
 import io.github.wordbar.model.ActiveBookProgress
 import io.github.wordbar.model.DailyStat
-import io.github.wordbar.model.MasteryStatus
+import io.github.wordbar.model.DictMeta
 import io.github.wordbar.model.StatsCalculator
 import io.github.wordbar.model.WordProgress
+import io.github.wordbar.ui.stats.formatMinutes
+import io.github.wordbar.ui.stats.formatMinutesCount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,14 +30,6 @@ class StatsCalculatorTest {
         assertEquals(0, summary.todayStudySeconds)
         assertEquals(0, summary.totalStudySeconds)
         assertEquals(0, summary.totalLearnedWords)
-        assertEquals(0, summary.todayShown)
-        assertEquals(0, summary.todayMarked)
-        assertEquals(0, summary.totalShown)
-        assertEquals(0, summary.totalMarked)
-        assertEquals(0, summary.knownCount)
-        assertEquals(0, summary.unknownCount)
-        assertEquals(0, summary.favoriteCount)
-        assertEquals(0, summary.touchedCount)
         assertEquals(7, summary.days.size)
         assertEquals("2026-03-04", summary.days.first().dateKey)
         assertEquals("2026-03-10", summary.days.last().dateKey)
@@ -46,9 +40,9 @@ class StatsCalculatorTest {
     fun streakCountsAcrossYearBoundaryAndKeepsAliveWhenTodayUnstudied() {
         val today = LocalDate.of(2026, 1, 2)
         val stats = listOf(
-            DailyStat("2025-12-30", shownCount = 5, markedCount = 0),
-            DailyStat("2025-12-31", shownCount = 0, markedCount = 2),
-            DailyStat("2026-01-01", shownCount = 12, markedCount = 3),
+            DailyStat(dateKey = "2025-12-30", shownCount = 5),
+            DailyStat(dateKey = "2025-12-31", learnedCount = 2),
+            DailyStat(dateKey = "2026-01-01", learnedCount = 3, reviewedCount = 4, shownCount = 12),
             // 2026-01-02 intentionally missing -> streak should still be 3
         )
         val summary = StatsCalculator.buildSummary(
@@ -58,46 +52,25 @@ class StatsCalculatorTest {
             rangeDays = 7,
         )
         assertEquals(3, summary.streakDays)
-        assertEquals(0, summary.todayShown)
-        assertEquals(17, summary.totalShown)
-        assertEquals(5, summary.totalMarked)
+        assertEquals(0, summary.todayLearned)
+        assertEquals(0, summary.todayReviewed)
     }
 
     @Test
     fun streakStopsAtGapDay() {
         val today = LocalDate.of(2026, 5, 10)
         val stats = listOf(
-            DailyStat("2026-05-07", shownCount = 10, markedCount = 1),
+            DailyStat(dateKey = "2026-05-07", learnedCount = 1, shownCount = 10),
             // 2026-05-08 gap
-            DailyStat("2026-05-09", shownCount = 8, markedCount = 0),
-            DailyStat("2026-05-10", shownCount = 4, markedCount = 2),
+            DailyStat(dateKey = "2026-05-09", reviewedCount = 5, shownCount = 8),
+            DailyStat(dateKey = "2026-05-10", learnedCount = 2, reviewedCount = 3, shownCount = 4),
         )
         val summary = StatsCalculator.buildSummary(stats, emptyList(), today, 30)
         assertEquals(2, summary.streakDays)
-        assertEquals(4, summary.todayShown)
-        assertEquals(2, summary.todayMarked)
+        assertEquals(2, summary.todayLearned)
+        assertEquals(3, summary.todayReviewed)
         assertEquals(30, summary.days.size)
         assertEquals("2026-04-11", summary.days.first().dateKey)
-    }
-
-    @Test
-    fun countsKnownUnknownAndFavoriteIndependently() {
-        val progress = listOf(
-            WordProgress("absorb", mastery = MasteryStatus.KNOWN, isFavorite = true),
-            WordProgress("abruptly", mastery = MasteryStatus.UNKNOWN, isFavorite = true),
-            WordProgress("access", mastery = MasteryStatus.KNOWN, isFavorite = false),
-            WordProgress("adapt", mastery = MasteryStatus.NEW, isFavorite = true),
-        )
-        val summary = StatsCalculator.buildSummary(
-            dailyStats = emptyList(),
-            progressList = progress,
-            today = LocalDate.of(2026, 6, 1),
-            rangeDays = 7,
-        )
-        assertEquals(2, summary.knownCount)
-        assertEquals(1, summary.unknownCount)
-        assertEquals(3, summary.favoriteCount)
-        assertEquals(4, summary.touchedCount)
     }
 
     @Test
@@ -182,5 +155,36 @@ class StatsCalculatorTest {
 
         val overflow = active.copy(learnedCount = 120)
         assertEquals(0, overflow.unlearnedCount)
+    }
+
+    @Test
+    fun dictMetaComputesClampedUnlearnedCount() {
+        val meta = DictMeta(
+            key = "CET6",
+            name = "大学英语六级",
+            totalCount = 2500,
+            learnedCount = 1129,
+        )
+        assertEquals(1371, meta.unlearnedCount)
+
+        val completed = meta.copy(learnedCount = 2500)
+        assertEquals(0, completed.unlearnedCount)
+
+        val overflow = meta.copy(learnedCount = 2600)
+        assertEquals(0, overflow.unlearnedCount)
+    }
+
+    @Test
+    fun formatMinutesRoundsPositiveDurationsAndClampsNonPositiveToZero() {
+        assertEquals(0, formatMinutesCount(-10))
+        assertEquals("0 分钟", formatMinutes(-10))
+        assertEquals(0, formatMinutesCount(0))
+        assertEquals("0 分钟", formatMinutes(0))
+        assertEquals(1, formatMinutesCount(1))
+        assertEquals("1 分钟", formatMinutes(29))
+        assertEquals("1 分钟", formatMinutes(30))
+        assertEquals("1 分钟", formatMinutes(89))
+        assertEquals("2 分钟", formatMinutes(90))
+        assertEquals("1492 分钟", formatMinutes(1492 * 60))
     }
 }

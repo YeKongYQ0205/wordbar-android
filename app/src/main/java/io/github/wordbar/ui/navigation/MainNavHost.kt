@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.Inventory2
@@ -127,7 +126,6 @@ fun MainNavHost(
     initialTab: MainTab = MainTab.HOME,
     pendingNavTarget: PendingNavTarget? = null,
     onNavigationHandled: () -> Unit = {},
-    @Suppress("UNUSED_PARAMETER")
     onPinWidgetClick: (() -> Unit)? = null,
 ) {
     val navController = rememberNavController()
@@ -214,14 +212,11 @@ fun MainNavHost(
 
         composable(AppRoutes.SETTINGS) {
             OpaqueRouteSurface {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding(),
-                ) {
-                    SettingsScreen(container = container)
-                }
+                SettingsScreen(
+                    container = container,
+                    onBack = { popSafely(AppRoutes.SETTINGS) },
+                    onPinWidgetClick = onPinWidgetClick,
+                )
             }
         }
 
@@ -393,9 +388,7 @@ private fun MainTabsScreen(
                         onOpenAllLearned = { onNavigateRoute(AppRoutes.ALL_LEARNED) },
                         onOpenWordbooks = { onNavigateRoute(AppRoutes.WORDBOOKS) },
                     )
-                    MainTab.STATS -> Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-                        StatsScreen(container = container)
-                    }
+                    MainTab.STATS -> StatsScreen(container = container)
                 }
             }
         }

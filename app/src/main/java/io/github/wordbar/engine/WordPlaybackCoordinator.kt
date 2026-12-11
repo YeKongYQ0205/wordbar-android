@@ -5,12 +5,9 @@ import io.github.wordbar.data.WordRepository
 import io.github.wordbar.data.prefs.SettingsRepository
 import io.github.wordbar.model.Accent
 import io.github.wordbar.model.DisplaySettings
-import io.github.wordbar.model.MasteryStatus
 import io.github.wordbar.model.PlaybackSnapshot
 import io.github.wordbar.model.StudySessionMode
-import io.github.wordbar.model.VirtualDictKeys
 import io.github.wordbar.model.WordEntry
-import io.github.wordbar.model.WordProgress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,18 +49,6 @@ interface WordPlaybackCoordinator {
     fun clearToast()
     suspend fun resetAllProgress()
     suspend fun refreshAfterExternalDataChange()
-
-    @Deprecated("v1 bridge — remove in Task 2.3/4.3")
-    @Suppress("DEPRECATION")
-    suspend fun markMastery(wordLower: String, status: MasteryStatus) = Unit
-
-    @Deprecated("v1 bridge — remove in Task 2.3/4.3")
-    @Suppress("DEPRECATION")
-    suspend fun markMasteryAndNext(expectedWordLower: String, status: MasteryStatus): WordEntry? =
-        nextWord(recordStudyProgress = status == MasteryStatus.KNOWN)
-
-    @Deprecated("v1 bridge — remove in Task 2.3/4.3")
-    suspend fun undoLastMark(): Boolean = false
 }
 
 class DefaultWordPlaybackCoordinator(
@@ -127,10 +112,7 @@ class DefaultWordPlaybackCoordinator(
                     }
                     publishCurrentLocked(_settings.value, toast = null, clearPreviousToast = true)
                 }
-                else -> {
-                    @Suppress("DEPRECATION")
-                    _snapshot.update { it.copy(dailyGoal = updated.dailyGoal) }
-                }
+                else -> Unit
             }
         }
         widgetSyncBridge.requestSync(urgent = true)
@@ -288,13 +270,9 @@ class DefaultWordPlaybackCoordinator(
         val cur = _snapshot.value.currentWord
         if (cur != null && cur.wordLower == key) {
             val msg = if (isFav) "已加入生词本 ★" else "已移出生词本"
-            @Suppress("DEPRECATION")
             _snapshot.update { prev ->
-                val updatedBridgeProgress = prev.currentProgress?.copy(isFavorite = isFav)
-                    ?: WordProgress(wordLower = key, isFavorite = isFav)
                 prev.copy(
                     isCurrentFavorite = isFav,
-                    currentProgress = updatedBridgeProgress,
                     toastMessage = msg,
                 )
             }
@@ -313,10 +291,7 @@ class DefaultWordPlaybackCoordinator(
     override suspend fun jumpToWord(word: WordEntry) = mutex.withLock {
         ensureInitLocked()
         val cfg = _settings.value
-        @Suppress("DEPRECATION")
-        val dictChanged = word.dictKey.isNotBlank() &&
-            word.dictKey != cfg.dictKey &&
-            !VirtualDictKeys.isVirtual(cfg.dictKey)
+        val dictChanged = word.dictKey.isNotBlank() && word.dictKey != cfg.dictKey
         if (dictChanged) {
             clearSessionHistoryLocked()
             settingsRepository.saveLastWordId(-1L)
@@ -386,16 +361,9 @@ class DefaultWordPlaybackCoordinator(
         clearSessionHistoryLocked()
         repository.resetAllLearningData()
         val cfg = _settings.value
-        @Suppress("DEPRECATION")
-        val nextCfg = if (VirtualDictKeys.isVirtual(cfg.dictKey)) {
-            settingsRepository.update { it.copy(dictKey = "CET4", lastWordId = -1L) }
-        } else {
-            cfg
-        }
-        _settings.value = nextCfg
         settingsRepository.saveLastWordId(-1L)
         lastPersistedWordId = -1L
-        reloadQueueLocked(nextCfg, restoreLastWord = false, allowAutoFallback = true, publish = true)
+        reloadQueueLocked(cfg, restoreLastWord = false, allowAutoFallback = true, publish = true)
         widgetSyncBridge.requestSync(urgent = true)
     }
 
@@ -475,18 +443,11 @@ class DefaultWordPlaybackCoordinator(
         val currentId = currentDisplayWordIdLocked()
         val word = currentId?.let { repository.getWordById(it) }
         val isFav = word?.let { repository.isWordInDefaultVocab(it.wordLower) } ?: false
-        @Suppress("DEPRECATION")
-        val progress = word?.let { w ->
-            repository.getProgress(w.wordLower)?.let {
-                if (it.isFavorite != isFav) it.copy(isFavorite = isFav) else it
-            } ?: if (isFav) WordProgress(wordLower = w.wordLower, isFavorite = true) else null
-        }
         val bookProgress = repository.getActiveBookProgress(cfg.dictKey)
         val todayStat = repository.getTodayDailyStat()
         val (pos, total) = queueEngine.position()
 
         _snapshot.update { prev ->
-            @Suppress("DEPRECATION")
             prev.copy(
                 currentWord = word,
                 isCurrentFavorite = isFav,
@@ -501,10 +462,6 @@ class DefaultWordPlaybackCoordinator(
                 todayLearned = todayStat?.learnedCount ?: 0,
                 todayReviewed = todayStat?.reviewedCount ?: 0,
                 toastMessage = if (clearPreviousToast) toast else (toast ?: prev.toastMessage),
-                currentProgress = progress,
-                todayShown = todayStat?.shownCount ?: 0,
-                dailyGoal = cfg.dailyGoal,
-                canUndoMark = false,
             )
         }
         return word
