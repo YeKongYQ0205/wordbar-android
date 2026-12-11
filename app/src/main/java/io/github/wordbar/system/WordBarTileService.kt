@@ -11,6 +11,7 @@ import androidx.core.service.quicksettings.TileServiceCompat
 import io.github.wordbar.WordBarApplication
 import io.github.wordbar.overlay.OverlayWordService
 import io.github.wordbar.ui.MainActivity
+import kotlinx.coroutines.launch
 
 class WordBarTileService : TileService() {
 
@@ -21,7 +22,8 @@ class WordBarTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val coordinator = (application as WordBarApplication).container.coordinator
+        val container = (application as WordBarApplication).container
+        val coordinator = container.coordinator
         val running = coordinator.snapshot.value.isOverlayRunning
         if (running) {
             OverlayWordService.stop(this)
@@ -44,6 +46,9 @@ class WordBarTileService : TileService() {
             return
         }
 
+        container.appScope.launch {
+            coordinator.ensureInitialized()
+        }
         val started = OverlayWordService.startSafely(this)
         updateTile(active = started)
     }

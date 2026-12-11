@@ -22,8 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dock
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
@@ -97,8 +95,6 @@ fun FloatingBarContent(
     onPrev: () -> Unit,
     onTogglePause: () -> Unit,
     onNext: () -> Unit,
-    onMarkKnown: () -> Unit,
-    onMarkUnknown: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenSettings: () -> Unit,
     onDockToEdge: () -> Unit,
@@ -108,7 +104,6 @@ fun FloatingBarContent(
     autoAdvance: Boolean = true,
     onAutoAdvanceNext: (() -> Unit)? = null,
     onSpeak: (() -> Unit)? = null,
-    onUndoMark: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val hostView = LocalView.current
@@ -146,12 +141,10 @@ fun FloatingBarContent(
     val latestTapToSpeak by rememberUpdatedState(settings.tapToSpeak)
     val latestIsExpanded by rememberUpdatedState(isExpanded)
 
-    // Brief toast auto-dismiss (give slightly more time when Undo is actionable)
-    val toastShowsUndo = snapshot.canUndoMark && onUndoMark != null &&
-        snapshot.toastMessage?.contains("已标记") == true
-    LaunchedEffect(snapshot.toastMessage, toastShowsUndo) {
+    // Brief toast auto-dismiss
+    LaunchedEffect(snapshot.toastMessage) {
         if (snapshot.toastMessage != null) {
-            delay(if (toastShowsUndo) 2000L else 850L)
+            delay(850L)
             onToastConsumed()
         }
     }
@@ -184,8 +177,8 @@ fun FloatingBarContent(
     val handleWidthPx = with(density) { 42.dp.toPx() }
     val barHeightDp = (settings.fontSizeSp * 2.1f + 13f).coerceIn(44f, 62f).dp
 
-    val progressFraction = if (snapshot.dailyGoal > 0) {
-        (snapshot.todayShown.toFloat() / snapshot.dailyGoal.toFloat()).coerceIn(0f, 1f)
+    val progressFraction = if (snapshot.activeBookTotalCount > 0) {
+        (snapshot.activeBookLearnedCount.toFloat() / snapshot.activeBookTotalCount.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
@@ -365,7 +358,7 @@ fun FloatingBarContent(
                     val word = snapshot.currentWord
                     if (word == null) {
                         Text(
-                            text = "当前词库为空，请在词库页选择或导入",
+                            text = "暂无词条",
                             color = Color.White.copy(alpha = 0.9f),
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -443,20 +436,6 @@ fun FloatingBarContent(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
-                            if (toastShowsUndo) {
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "撤回",
-                                    color = Color(0xFFFFE082),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.White.copy(alpha = 0.18f))
-                                        .clickable { onUndoMark?.invoke() }
-                                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                                )
-                            }
                         }
                     }
                 }
@@ -483,27 +462,11 @@ fun FloatingBarContent(
                 if (btns.showSpeak && !settings.hidePron && onSpeak != null) {
                     BarIconButton(Icons.AutoMirrored.Rounded.VolumeUp, "朗读", onClick = onSpeak)
                 }
-                if (btns.showKnown) {
-                    BarIconButton(
-                        icon = Icons.Rounded.Check,
-                        desc = "认识",
-                        tint = Color(0xFFA7F3D0),
-                        onClick = onMarkKnown,
-                    )
-                }
-                if (btns.showUnknown) {
-                    BarIconButton(
-                        icon = Icons.Rounded.Close,
-                        desc = "不熟悉",
-                        tint = Color(0xFFFECACA),
-                        onClick = onMarkUnknown,
-                    )
-                }
                 if (btns.showFavorite) {
-                    val isFav = snapshot.currentProgress?.isFavorite == true
+                    val isFav = snapshot.isCurrentFavorite
                     BarIconButton(
                         icon = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                        desc = "收藏",
+                        desc = if (isFav) "已收藏" else "收藏",
                         tint = if (isFav) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.85f),
                         onClick = onToggleFavorite,
                     )

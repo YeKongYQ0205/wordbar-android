@@ -5,7 +5,6 @@ import androidx.glance.GlanceId
 import androidx.glance.action.ActionParameters
 import androidx.glance.appwidget.action.ActionCallback
 import io.github.wordbar.WordBarApplication
-import io.github.wordbar.model.MasteryStatus
 
 object WidgetActionKeys {
     val WORD_LOWER = ActionParameters.Key<String>("word_lower")
@@ -30,28 +29,6 @@ class PrevWordAction : ActionCallback {
 class NextWordAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         withCoordinator(context) { it.nextWord(recordStudyProgress = true, allowAutoSpeak = true, syncWidgetImmediately = true) }
-    }
-}
-
-class MarkKnownAction : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        withCoordinator(context) { coordinator ->
-            val word = parameters[WidgetActionKeys.WORD_LOWER]
-                ?: coordinator.snapshot.value.currentWord?.wordLower
-                ?: return@withCoordinator
-            coordinator.markMasteryAndNext(word, MasteryStatus.KNOWN)
-        }
-    }
-}
-
-class MarkUnknownAction : ActionCallback {
-    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        withCoordinator(context) { coordinator ->
-            val word = parameters[WidgetActionKeys.WORD_LOWER]
-                ?: coordinator.snapshot.value.currentWord?.wordLower
-                ?: return@withCoordinator
-            coordinator.markMasteryAndNext(word, MasteryStatus.UNKNOWN)
-        }
     }
 }
 

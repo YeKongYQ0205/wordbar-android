@@ -273,8 +273,6 @@ fun SettingsScreen(container: AppContainer) {
                 onTogglePause = {},
                 onNext = {},
                 onSpeak = { container.coordinator.speakCurrent() },
-                onMarkKnown = {},
-                onMarkUnknown = {},
                 onToggleFavorite = {},
                 onOpenSettings = {},
                 onDockToEdge = {},

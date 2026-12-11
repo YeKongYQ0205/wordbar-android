@@ -73,7 +73,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.wordbar.di.AppContainer
 import io.github.wordbar.model.DisplayMode
-import io.github.wordbar.model.MasteryStatus
 import io.github.wordbar.overlay.OverlayWordService
 import io.github.wordbar.overlay.ui.FloatingBarContent
 import io.github.wordbar.system.PermissionHelper
@@ -284,17 +283,6 @@ fun HomeScreen(
                         }
                     },
                     onSpeak = { container.coordinator.speakCurrent() },
-                    onMarkKnown = {
-                        snapshot.currentWord?.let { w ->
-                            scope.launch { container.coordinator.markMasteryAndNext(w.wordLower, MasteryStatus.KNOWN) }
-                        }
-                    },
-                    onMarkUnknown = {
-                        snapshot.currentWord?.let { w ->
-                            scope.launch { container.coordinator.markMasteryAndNext(w.wordLower, MasteryStatus.UNKNOWN) }
-                        }
-                    },
-                    onUndoMark = { scope.launch { container.coordinator.undoLastMark() } },
                     onToggleFavorite = {
                         snapshot.currentWord?.let { w ->
                             scope.launch { container.coordinator.toggleFavorite(w.wordLower) }

@@ -63,7 +63,7 @@ private fun CardWidgetContent(
     val palette = ThemePalette.resolve(settings.themePreset, context)
     val bgColor = palette.start.copy(alpha = settings.barOpacity.coerceIn(0.75f, 1.0f))
     val word = snapshot.currentWord
-    val isFav = snapshot.currentProgress?.isFavorite == true
+    val isFav = snapshot.isCurrentFavorite
     val wordParams = if (word != null) {
         actionParametersOf(WidgetActionKeys.WORD_LOWER to word.wordLower)
     } else {
@@ -86,7 +86,7 @@ private fun CardWidgetContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "${snapshot.dictName} · 今日 ${snapshot.todayShown}/${snapshot.dailyGoal}",
+                text = "${snapshot.dictName} · 今日学 ${snapshot.todayLearned} · 顾 ${snapshot.todayReviewed}",
                 style = TextStyle(
                     color = ColorProvider(Color.White.copy(alpha = 0.80f)),
                     fontSize = 11.sp,
@@ -97,6 +97,7 @@ private fun CardWidgetContent(
             WidgetPillButton(
                 text = if (isFav) "★" else "☆",
                 onClick = actionRunCallback<ToggleFavoriteAction>(wordParams),
+                textColor = if (isFav) Color(0xFFFFD54F) else Color.White,
             )
             if (!settings.hidePron) {
                 Spacer(modifier = GlanceModifier.width(4.dp))
@@ -161,33 +162,29 @@ private fun CardWidgetContent(
 
         Spacer(modifier = GlanceModifier.height(6.dp))
 
-        // Bottom controls: Prev / Known / Unknown / Next
+        // Bottom controls: Prev / Favorite / Next
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CardFooterPill(
-                text = "‹",
+                text = "‹ 上一词",
                 onClick = actionRunCallback<PrevWordAction>(),
-                modifier = GlanceModifier.width(38.dp),
-            )
-            Spacer(modifier = GlanceModifier.width(5.dp))
-            CardFooterPill(
-                text = "✓ 认识",
-                onClick = actionRunCallback<MarkKnownAction>(wordParams),
                 modifier = GlanceModifier.defaultWeight(),
             )
             Spacer(modifier = GlanceModifier.width(5.dp))
             CardFooterPill(
-                text = "✗ 不熟",
-                onClick = actionRunCallback<MarkUnknownAction>(wordParams),
+                text = if (isFav) "★ 已收藏" else "☆ 收藏",
+                onClick = actionRunCallback<ToggleFavoriteAction>(wordParams),
                 modifier = GlanceModifier.defaultWeight(),
+                backgroundColor = if (isFav) Color(0xFFFFD54F).copy(alpha = 0.25f) else Color.White.copy(alpha = 0.20f),
+                textColor = if (isFav) Color(0xFFFFE082) else Color.White,
             )
             Spacer(modifier = GlanceModifier.width(5.dp))
             CardFooterPill(
-                text = "›",
+                text = "下一词 ›",
                 onClick = actionRunCallback<NextWordAction>(),
-                modifier = GlanceModifier.width(38.dp),
+                modifier = GlanceModifier.defaultWeight(),
             )
         }
     }
@@ -198,11 +195,13 @@ private fun CardFooterPill(
     text: String,
     onClick: androidx.glance.action.Action,
     modifier: GlanceModifier = GlanceModifier,
+    backgroundColor: Color = Color.White.copy(alpha = 0.20f),
+    textColor: Color = Color.White,
 ) {
     Box(
         modifier = modifier
             .cornerRadius(14.dp)
-            .background(Color.White.copy(alpha = 0.20f))
+            .background(backgroundColor)
             .clickable(onClick)
             .padding(vertical = 6.dp),
         contentAlignment = Alignment.Center,
@@ -210,7 +209,7 @@ private fun CardFooterPill(
         Text(
             text = text,
             style = TextStyle(
-                color = ColorProvider(Color.White),
+                color = ColorProvider(textColor),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
             ),

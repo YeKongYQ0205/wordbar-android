@@ -25,10 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
@@ -44,11 +41,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.wordbar.model.Accent
 import io.github.wordbar.model.DisplaySettings
-import io.github.wordbar.model.MasteryStatus
 import io.github.wordbar.model.PlaybackSnapshot
 
 @Composable
@@ -59,18 +56,13 @@ fun WordDetailCard(
     onSpeakText: (String) -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
-    onMarkKnown: () -> Unit,
-    onMarkUnknown: () -> Unit,
-    onResetMastery: () -> Unit,
-    onUndoMark: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val word = snapshot.currentWord ?: return
-    val progress = snapshot.currentProgress
-    val isFav = progress?.isFavorite == true
+    val isFav = snapshot.isCurrentFavorite
 
     fun copyToClipboard(label: String, text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
@@ -123,55 +115,6 @@ fun WordDetailCard(
                     text = "${snapshot.queueIndex}/${snapshot.queueTotal}",
                     color = Color(0xFF8B95AA),
                     fontSize = 11.sp,
-                )
-            }
-        }
-
-        // Mastery status & seen count row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val mastery = progress?.mastery ?: MasteryStatus.NEW
-            val (badgeText, badgeBg, badgeFg) = when (mastery) {
-                MasteryStatus.KNOWN -> Triple("已认识", Color(0x332EC284), Color(0xFFA7F3D0))
-                MasteryStatus.UNKNOWN -> Triple(
-                    if ((progress?.unknownStreak ?: 0) > 1) "不熟悉 ×${progress?.unknownStreak}" else "不熟悉",
-                    Color(0x33FF6B6B),
-                    Color(0xFFFECACA),
-                )
-                MasteryStatus.NEW -> Triple("新词", Color(0x1FFFFFFF), Color(0xFFBCC5D8))
-            }
-            Text(
-                text = badgeText,
-                color = badgeFg,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(badgeBg)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            )
-            val seen = progress?.seenCount ?: 0
-            if (seen > 0) {
-                Text(
-                    text = "标记/学习 $seen 次",
-                    color = Color(0xFF8B95AA),
-                    fontSize = 10.5.sp,
-                )
-            }
-            if (mastery != MasteryStatus.NEW) {
-                Text(
-                    text = "重置",
-                    color = Color(0xFF7FB4FF),
-                    fontSize = 10.5.sp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onResetMastery)
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
                 )
             }
         }
@@ -245,25 +188,17 @@ fun WordDetailCard(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Action pills
+        // Action pills: Prev / Favorite / Next
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             CardActionPill(
-                label = "认识",
-                icon = Icons.Rounded.Check,
-                bg = Color(0x382EC284),
-                fg = Color(0xFFA7F3D0),
-                onClick = onMarkKnown,
-                modifier = Modifier.weight(1f),
-            )
-            CardActionPill(
-                label = "不熟悉",
-                icon = Icons.Rounded.Close,
-                bg = Color(0x38FF6B6B),
-                fg = Color(0xFFFECACA),
-                onClick = onMarkUnknown,
+                label = "上一词",
+                icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                bg = Color(0x1FFFFFFF),
+                fg = Color(0xFFD5DCE8),
+                onClick = onPrev,
                 modifier = Modifier.weight(1f),
             )
             CardActionPill(
@@ -272,49 +207,36 @@ fun WordDetailCard(
                 bg = if (isFav) Color(0x40FFD54F) else Color(0x1FFFFFFF),
                 fg = if (isFav) Color(0xFFFFE082) else Color(0xFFD5DCE8),
                 onClick = onToggleFavorite,
-                modifier = Modifier.weight(0.85f),
+                modifier = Modifier.weight(1f),
+            )
+            CardActionPill(
+                label = "下一词",
+                icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                bg = Color(0x1FFFFFFF),
+                fg = Color(0xFFD5DCE8),
+                onClick = onNext,
+                modifier = Modifier.weight(1f),
+                iconAfter = true,
             )
         }
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Footer: prev/next + undo + stats + settings
+        // Footer: book + today stats + settings
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                FooterMiniButton(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "上一词", onClick = onPrev)
-                FooterMiniButton(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "下一词", onClick = onNext)
-                if (snapshot.canUndoMark) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0x28FFD54F))
-                            .clickable(onClick = onUndoMark)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Undo,
-                            contentDescription = "撤回",
-                            tint = Color(0xFFFFE082),
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text("撤回", color = Color(0xFFFFE082), fontSize = 11.sp)
-                    }
-                }
-            }
             Text(
-                text = "${snapshot.dictName} · ${snapshot.todayShown}/${snapshot.dailyGoal}",
+                text = "${snapshot.dictName} · 今日学习 ${snapshot.todayLearned} · 回顾 ${snapshot.todayReviewed}",
                 color = Color(0xFF7B8499),
                 fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            Spacer(modifier = Modifier.width(8.dp))
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -332,29 +254,6 @@ fun WordDetailCard(
                 Text("设置", color = Color(0xFF98A2B8), fontSize = 11.sp)
             }
         }
-    }
-}
-
-@Composable
-private fun FooterMiniButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    desc: String,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = Modifier
-            .size(24.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.White.copy(alpha = 0.08f))
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = desc,
-            tint = Color(0xFFBCC5D8),
-            modifier = Modifier.size(16.dp),
-        )
     }
 }
 
@@ -458,6 +357,7 @@ private fun CardActionPill(
     fg: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    iconAfter: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -468,8 +368,14 @@ private fun CardActionPill(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(imageVector = icon, contentDescription = label, tint = fg, modifier = Modifier.size(15.dp))
-        Spacer(modifier = Modifier.width(4.dp))
+        if (!iconAfter) {
+            Icon(imageVector = icon, contentDescription = label, tint = fg, modifier = Modifier.size(15.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+        }
         Text(text = label, color = fg, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+        if (iconAfter) {
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(imageVector = icon, contentDescription = label, tint = fg, modifier = Modifier.size(15.dp))
+        }
     }
 }

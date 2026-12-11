@@ -24,15 +24,17 @@ import io.github.wordbar.R
 import io.github.wordbar.WordBarApplication
 import io.github.wordbar.engine.WordPlaybackCoordinator
 import io.github.wordbar.model.DisplayMode
-import io.github.wordbar.model.MasteryStatus
 import io.github.wordbar.model.PlaybackSnapshot
 import io.github.wordbar.overlay.ui.OverlayRoot
 import io.github.wordbar.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -42,8 +44,8 @@ class OverlayWordService : Service() {
     private data class NotificationRenderKey(
         val wordId: Long?,
         val dictName: String,
-        val todayShown: Int,
-        val dailyGoal: Int,
+        val todayLearned: Int,
+        val todayReviewed: Int,
         val isPaused: Boolean,
         val overlayVisible: Boolean,
     )
@@ -55,10 +57,12 @@ class OverlayWordService : Service() {
     private val overlayModeState = mutableStateOf(OverlayDisplayMode.BAR)
     private val dockSideState = mutableStateOf(DockSide.RIGHT)
     private val expandUpwardState = mutableStateOf(false)
-    private val screenInteractiveState = mutableStateOf(true)
-    private val keyguardLockedState = mutableStateOf(false)
-    private val overlayVisibleState = mutableStateOf(true)
+    private val screenInteractiveFlow = MutableStateFlow(true)
+    private val keyguardLockedFlow = MutableStateFlow(false)
+    private val overlayVisibleFlow = MutableStateFlow(true)
 
+    private val studyTimerAccumulator = StudyTimerAccumulator()
+    private var stateObserversJob: Job? = null
     private var autoDockedByLandscape = false
     private var screenReceiver: ScreenStateReceiver? = null
 
@@ -73,12 +77,12 @@ class OverlayWordService : Service() {
 
         val pm = getSystemService(PowerManager::class.java)
         val km = getSystemService(KeyguardManager::class.java)
-        screenInteractiveState.value = pm?.isInteractive ?: true
-        keyguardLockedState.value = km?.isKeyguardLocked ?: false
+        screenInteractiveFlow.value = pm?.isInteractive ?: true
+        keyguardLockedFlow.value = km?.isKeyguardLocked ?: false
 
         screenReceiver = ScreenStateReceiver { interactive, locked ->
-            screenInteractiveState.value = interactive
-            keyguardLockedState.value = locked
+            screenInteractiveFlow.value = interactive
+            keyguardLockedFlow.value = locked
         }.also { receiver ->
             ContextCompat.registerReceiver(
                 this,
@@ -97,8 +101,8 @@ class OverlayWordService : Service() {
             }
             ACTION_TOGGLE_VISIBILITY -> {
                 if (windowController.isAttached) {
-                    val nextVisible = !overlayVisibleState.value
-                    overlayVisibleState.value = nextVisible
+                    val nextVisible = !overlayVisibleFlow.value
+                    overlayVisibleFlow.value = nextVisible
                     windowController.setVisible(nextVisible)
                     updateNotification(coordinator.snapshot.value)
                 }
@@ -111,7 +115,7 @@ class OverlayWordService : Service() {
             }
             ACTION_NEXT_WORD -> {
                 serviceScope.launch {
-                    coordinator.nextWord(recordStudyProgress = true, allowAutoSpeak = overlayVisibleState.value, syncWidgetImmediately = true)
+                    coordinator.nextWord(recordStudyProgress = true, allowAutoSpeak = overlayVisibleFlow.value, syncWidgetImmediately = true)
                 }
                 return START_NOT_STICKY
             }
@@ -139,7 +143,7 @@ class OverlayWordService : Service() {
                 observeStateUpdates()
             }
         } else {
-            overlayVisibleState.value = true
+            overlayVisibleFlow.value = true
             windowController.setVisible(true)
             updateNotification(coordinator.snapshot.value)
         }
@@ -156,9 +160,12 @@ class OverlayWordService : Service() {
         ) {
             val snap by coordinator.snapshot.collectAsState()
             val settings by coordinator.settings.collectAsState()
-            val isRenderingActive = overlayVisibleState.value &&
-                screenInteractiveState.value &&
-                !keyguardLockedState.value
+            val overlayVisible by overlayVisibleFlow.collectAsState()
+            val screenInteractive by screenInteractiveFlow.collectAsState()
+            val keyguardLocked by keyguardLockedFlow.collectAsState()
+            val isRenderingActive = overlayVisible &&
+                screenInteractive &&
+                !keyguardLocked
 
             OverlayRoot(
                 snapshot = snap,
@@ -258,21 +265,6 @@ class OverlayWordService : Service() {
                 },
                 onSpeak = { accent -> coordinator.speakCurrent(accentOverride = accent) },
                 onSpeakText = { text -> coordinator.speakText(text) },
-                onMarkKnown = {
-                    val w = snap.currentWord?.wordLower ?: return@OverlayRoot
-                    serviceScope.launch { coordinator.markMasteryAndNext(w, MasteryStatus.KNOWN) }
-                },
-                onMarkUnknown = {
-                    val w = snap.currentWord?.wordLower ?: return@OverlayRoot
-                    serviceScope.launch { coordinator.markMasteryAndNext(w, MasteryStatus.UNKNOWN) }
-                },
-                onResetMastery = {
-                    val w = snap.currentWord?.wordLower ?: return@OverlayRoot
-                    serviceScope.launch { coordinator.markMastery(w, MasteryStatus.NEW) }
-                },
-                onUndoMark = {
-                    serviceScope.launch { coordinator.undoLastMark() }
-                },
                 onToggleFavorite = {
                     val w = snap.currentWord?.wordLower ?: return@OverlayRoot
                     serviceScope.launch { coordinator.toggleFavorite(w) }
@@ -296,30 +288,50 @@ class OverlayWordService : Service() {
     }
 
     private fun observeStateUpdates() {
-        serviceScope.launch {
-            coordinator.snapshot
-                .map { snap ->
+        val appContainer = (application as WordBarApplication).container
+        stateObserversJob?.cancel()
+        stateObserversJob = serviceScope.launch {
+            launch {
+                combine(coordinator.snapshot, overlayVisibleFlow) { snap, visible ->
                     NotificationRenderKey(
                         wordId = snap.currentWord?.id,
                         dictName = snap.dictName,
-                        todayShown = snap.todayShown,
-                        dailyGoal = snap.dailyGoal,
+                        todayLearned = snap.todayLearned,
+                        todayReviewed = snap.todayReviewed,
                         isPaused = snap.isPaused,
-                        overlayVisible = overlayVisibleState.value,
+                        overlayVisible = visible,
                     )
                 }
-                .distinctUntilChanged()
-                .collectLatest {
-                    updateNotification(coordinator.snapshot.value)
+                    .distinctUntilChanged()
+                    .collectLatest {
+                        updateNotification(coordinator.snapshot.value)
+                    }
+            }
+            launch {
+                coordinator.settings
+                    .map { it.barWidthFraction }
+                    .distinctUntilChanged()
+                    .collectLatest { frac ->
+                        windowController.updateWidthFraction(frac)
+                    }
+            }
+            launch {
+                val activeStudyFlow = combine(
+                    overlayVisibleFlow,
+                    screenInteractiveFlow,
+                    keyguardLockedFlow,
+                    coordinator.snapshot.map { it.isPaused }.distinctUntilChanged(),
+                ) { visible, interactive, locked, paused ->
+                    visible && interactive && !locked && !paused
                 }
-        }
-        serviceScope.launch {
-            coordinator.settings
-                .map { it.barWidthFraction }
-                .distinctUntilChanged()
-                .collectLatest { frac ->
-                    windowController.updateWidthFraction(frac)
-                }
+                studyTimerAccumulator.observeAndTrack(
+                    activeFlow = activeStudyFlow,
+                    flushScope = appContainer.appScope,
+                    onFlush = { deltaSeconds ->
+                        runCatching { coordinator.addStudySeconds(deltaSeconds) }
+                    },
+                )
+            }
         }
     }
 
@@ -365,9 +377,16 @@ class OverlayWordService : Service() {
     override fun onDestroy() {
         screenReceiver?.let { runCatching { unregisterReceiver(it) } }
         screenReceiver = null
+        val appContainer = (application as WordBarApplication).container
+        val remainingStudySeconds = studyTimerAccumulator.drain()
+        if (remainingStudySeconds > 0) {
+            appContainer.appScope.launch {
+                runCatching { coordinator.addStudySeconds(remainingStudySeconds) }
+            }
+        }
         windowController.detach()
         coordinator.setOverlayRunning(false)
-        (application as WordBarApplication).container.widgetSyncBridge.requestSync(urgent = true)
+        appContainer.widgetSyncBridge.requestSync(urgent = true)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -413,7 +432,7 @@ class OverlayWordService : Service() {
         } else {
             getString(R.string.app_name)
         }
-        val contentText = "${snapshot.dictName} · 今日 ${snapshot.todayShown}/${snapshot.dailyGoal}"
+        val contentText = "${snapshot.dictName} · 今日学习 ${snapshot.todayLearned} · 回顾 ${snapshot.todayReviewed}"
 
         val openIntent = packageManager.getLaunchIntentForPackage(packageName)?.let {
             PendingIntent.getActivity(this, 10, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -431,7 +450,7 @@ class OverlayWordService : Service() {
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
-            .addAction(0, if (overlayVisibleState.value) "隐藏" else "显示", toggleVisPi)
+            .addAction(0, if (overlayVisibleFlow.value) "隐藏" else "显示", toggleVisPi)
             .addAction(0, if (snapshot.isPaused) "继续" else "暂停", pausePi)
             .addAction(0, "下一个", nextPi)
             .build()

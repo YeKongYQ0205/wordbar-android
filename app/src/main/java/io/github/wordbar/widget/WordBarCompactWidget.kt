@@ -59,6 +59,7 @@ private fun CompactWidgetContent(
     val palette = ThemePalette.resolve(settings.themePreset, context)
     val bgColor = palette.start.copy(alpha = settings.barOpacity.coerceIn(0.65f, 1.0f))
     val word = snapshot.currentWord
+    val isFav = snapshot.isCurrentFavorite
     val wordParams = if (word != null) {
         actionParametersOf(WidgetActionKeys.WORD_LOWER to word.wordLower)
     } else {
@@ -84,7 +85,7 @@ private fun CompactWidgetContent(
         ) {
             if (word == null) {
                 Text(
-                    text = "点击打开词库",
+                    text = "选择词书",
                     style = TextStyle(color = ColorProvider(Color.White), fontSize = 14.sp, fontWeight = FontWeight.Bold),
                     maxLines = 1,
                 )
@@ -97,7 +98,7 @@ private fun CompactWidgetContent(
                     maxLines = 1,
                 )
                 Text(
-                    text = if (settings.hideTrans) "自测模式 · 点击查看释义" else word.summaryTrans(),
+                    text = if (settings.hideTrans) "点击查看释义" else word.summaryTrans(),
                     style = TextStyle(color = ColorProvider(Color.White.copy(alpha = 0.88f)), fontSize = 12.sp),
                     maxLines = 1,
                 )
@@ -110,7 +111,11 @@ private fun CompactWidgetContent(
             WidgetPillButton(text = "🔊", onClick = actionRunCallback<SpeakWordAction>())
             Spacer(modifier = GlanceModifier.width(3.dp))
         }
-        WidgetPillButton(text = "✓", onClick = actionRunCallback<MarkKnownAction>(wordParams))
+        WidgetPillButton(
+            text = if (isFav) "★" else "☆",
+            onClick = actionRunCallback<ToggleFavoriteAction>(wordParams),
+            textColor = if (isFav) Color(0xFFFFD54F) else Color.White,
+        )
         Spacer(modifier = GlanceModifier.width(3.dp))
         WidgetPillButton(text = "›", onClick = actionRunCallback<NextWordAction>())
     }
@@ -120,6 +125,7 @@ private fun CompactWidgetContent(
 internal fun WidgetPillButton(
     text: String,
     onClick: androidx.glance.action.Action,
+    textColor: Color = Color.White,
 ) {
     Box(
         modifier = GlanceModifier
@@ -132,7 +138,7 @@ internal fun WidgetPillButton(
         Text(
             text = text,
             style = TextStyle(
-                color = ColorProvider(Color.White),
+                color = ColorProvider(textColor),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
             ),

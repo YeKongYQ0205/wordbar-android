@@ -5,12 +5,12 @@
     <string name="channel_reminder_name">开机恢复提醒</string>
     <string name="channel_reminder_desc">设备重启后提醒一键恢复背单词悬浮条。</string>
     <string name="tile_label">桌面背单词</string>
-    <string name="widget_compact_desc">4x1 紧凑条形单词卡片，轻点朗读、切词与标记认识</string>
+    <string name="widget_compact_desc">4x1 紧凑条形单词卡片，轻点朗读、切词与收藏</string>
     <string name="widget_card_desc">4x2 标准单词卡片，含音标、释义与例句预览</string>
     <string name="shortcut_toggle_short">开关悬浮条</string>
     <string name="shortcut_toggle_long">立即开启或关闭背单词悬浮条</string>
-    <string name="shortcut_fav_short">收藏夹</string>
-    <string name="shortcut_fav_long">打开我的收藏词本</string>
+    <string name="shortcut_fav_short">生词本</string>
+    <string name="shortcut_fav_long">打开生词本</string>
     <string name="shortcut_stats_short">学习统计</string>
-    <string name="shortcut_stats_long">查看今日展示与打卡统计</string>
+    <string name="shortcut_stats_long">查看今日学习与打卡统计</string>
 </resources>
