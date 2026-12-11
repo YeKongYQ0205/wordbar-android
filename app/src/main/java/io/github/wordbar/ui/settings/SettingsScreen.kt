@@ -414,7 +414,7 @@ fun SettingsScreen(
                     }
 
                     FloatingBarContent(
-                        snapshot = snapshot,
+                        snapshot = snapshot.copy(toastMessage = null),
                         settings = settings,
                         isExpanded = false,
                         isScreenInteractive = false,

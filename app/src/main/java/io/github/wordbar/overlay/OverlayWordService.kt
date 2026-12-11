@@ -54,7 +54,7 @@ class OverlayWordService : Service() {
     private lateinit var coordinator: WordPlaybackCoordinator
     private lateinit var windowController: OverlayWindowController
 
-    private val overlayModeState = mutableStateOf(OverlayDisplayMode.BAR)
+    private val overlayModeFlow = MutableStateFlow(OverlayDisplayMode.BAR)
     private val dockSideState = mutableStateOf(DockSide.RIGHT)
     private val expandUpwardState = mutableStateOf(false)
     private val screenInteractiveFlow = MutableStateFlow(true)
@@ -160,6 +160,7 @@ class OverlayWordService : Service() {
         ) {
             val snap by coordinator.snapshot.collectAsState()
             val settings by coordinator.settings.collectAsState()
+            val overlayMode by overlayModeFlow.collectAsState()
             val overlayVisible by overlayVisibleFlow.collectAsState()
             val screenInteractive by screenInteractiveFlow.collectAsState()
             val keyguardLocked by keyguardLockedFlow.collectAsState()
@@ -170,28 +171,28 @@ class OverlayWordService : Service() {
             OverlayRoot(
                 snapshot = snap,
                 settings = settings,
-                mode = overlayModeState.value,
+                mode = overlayMode,
                 dockSide = dockSideState.value,
                 expandUpward = expandUpwardState.value,
                 isScreenInteractive = isRenderingActive,
                 onTapBar = {
-                    if (overlayModeState.value == OverlayDisplayMode.QUICK_MENU) {
+                    if (overlayModeFlow.value == OverlayDisplayMode.QUICK_MENU) {
                         collapseToBar()
                         return@OverlayRoot
                     }
-                    if (settings.tapToSpeak && overlayModeState.value == OverlayDisplayMode.BAR) {
+                    if (settings.tapToSpeak && overlayModeFlow.value == OverlayDisplayMode.BAR) {
                         coordinator.speakCurrent()
                     }
-                    if (overlayModeState.value == OverlayDisplayMode.EXPANDED) {
+                    if (overlayModeFlow.value == OverlayDisplayMode.EXPANDED) {
                         collapseToBar()
                     } else {
                         expandCard()
                     }
                 },
                 onLongPressBar = {
-                    if (overlayModeState.value == OverlayDisplayMode.BAR) {
+                    if (overlayModeFlow.value == OverlayDisplayMode.BAR) {
                         openQuickMenu()
-                    } else if (overlayModeState.value == OverlayDisplayMode.QUICK_MENU) {
+                    } else if (overlayModeFlow.value == OverlayDisplayMode.QUICK_MENU) {
                         collapseToBar()
                     }
                 },
@@ -242,7 +243,7 @@ class OverlayWordService : Service() {
                     if (docked != null) {
                         autoDockedByLandscape = false
                         dockSideState.value = docked
-                        overlayModeState.value = OverlayDisplayMode.EDGE_DOCKED
+                        overlayModeFlow.value = OverlayDisplayMode.EDGE_DOCKED
                     }
                     serviceScope.launch {
                         coordinator.updateSettings { cur ->
@@ -253,7 +254,7 @@ class OverlayWordService : Service() {
                 onTapRestoreFromDock = {
                     autoDockedByLandscape = false
                     windowController.setMode(OverlayDisplayMode.BAR)
-                    overlayModeState.value = OverlayDisplayMode.BAR
+                    overlayModeFlow.value = OverlayDisplayMode.BAR
                     expandUpwardState.value = false
                 },
                 onPrev = { serviceScope.launch { coordinator.prevWord() } },
@@ -273,7 +274,7 @@ class OverlayWordService : Service() {
                 onDockToEdge = {
                     autoDockedByLandscape = false
                     windowController.setMode(OverlayDisplayMode.EDGE_DOCKED, dockSideState.value)
-                    overlayModeState.value = OverlayDisplayMode.EDGE_DOCKED
+                    overlayModeFlow.value = OverlayDisplayMode.EDGE_DOCKED
                     expandUpwardState.value = false
                 },
                 onToastConsumed = { coordinator.clearToast() },
@@ -283,7 +284,7 @@ class OverlayWordService : Service() {
         if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && cfg.autoDockLandscape) {
             autoDockedByLandscape = true
             windowController.setMode(OverlayDisplayMode.EDGE_DOCKED, dockSideState.value)
-            overlayModeState.value = OverlayDisplayMode.EDGE_DOCKED
+            overlayModeFlow.value = OverlayDisplayMode.EDGE_DOCKED
         }
     }
 
@@ -321,8 +322,9 @@ class OverlayWordService : Service() {
                     screenInteractiveFlow,
                     keyguardLockedFlow,
                     coordinator.snapshot.map { it.isPaused }.distinctUntilChanged(),
-                ) { visible, interactive, locked, paused ->
-                    visible && interactive && !locked && !paused
+                    overlayModeFlow,
+                ) { visible, interactive, locked, paused, mode ->
+                    visible && interactive && !locked && !paused && mode != OverlayDisplayMode.EDGE_DOCKED
                 }
                 studyTimerAccumulator.observeAndTrack(
                     activeFlow = activeStudyFlow,
@@ -338,20 +340,20 @@ class OverlayWordService : Service() {
     private fun openQuickMenu() {
         windowController.setMode(OverlayDisplayMode.QUICK_MENU)
         expandUpwardState.value = windowController.expandUpward
-        overlayModeState.value = OverlayDisplayMode.QUICK_MENU
+        overlayModeFlow.value = OverlayDisplayMode.QUICK_MENU
     }
 
     private fun expandCard() {
         windowController.setMode(OverlayDisplayMode.EXPANDED)
         expandUpwardState.value = windowController.expandUpward
-        overlayModeState.value = OverlayDisplayMode.EXPANDED
+        overlayModeFlow.value = OverlayDisplayMode.EXPANDED
     }
 
     private fun collapseToBar() {
-        if (overlayModeState.value == OverlayDisplayMode.BAR) return
+        if (overlayModeFlow.value == OverlayDisplayMode.BAR) return
         windowController.setMode(OverlayDisplayMode.BAR)
         expandUpwardState.value = false
-        overlayModeState.value = OverlayDisplayMode.BAR
+        overlayModeFlow.value = OverlayDisplayMode.BAR
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -359,15 +361,15 @@ class OverlayWordService : Service() {
         if (!windowController.isAttached) return
         val cfg = coordinator.settings.value
         val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
-        if (isLandscape && cfg.autoDockLandscape && overlayModeState.value != OverlayDisplayMode.EDGE_DOCKED) {
+        if (isLandscape && cfg.autoDockLandscape && overlayModeFlow.value != OverlayDisplayMode.EDGE_DOCKED) {
             autoDockedByLandscape = true
             windowController.setMode(OverlayDisplayMode.EDGE_DOCKED, dockSideState.value)
-            overlayModeState.value = OverlayDisplayMode.EDGE_DOCKED
+            overlayModeFlow.value = OverlayDisplayMode.EDGE_DOCKED
             expandUpwardState.value = false
-        } else if (!isLandscape && autoDockedByLandscape && overlayModeState.value == OverlayDisplayMode.EDGE_DOCKED) {
+        } else if (!isLandscape && autoDockedByLandscape && overlayModeFlow.value == OverlayDisplayMode.EDGE_DOCKED) {
             autoDockedByLandscape = false
             windowController.setMode(OverlayDisplayMode.BAR)
-            overlayModeState.value = OverlayDisplayMode.BAR
+            overlayModeFlow.value = OverlayDisplayMode.BAR
             expandUpwardState.value = false
         } else {
             windowController.reclampForDisplayChange()

@@ -3,11 +3,16 @@ package io.github.wordbar.data
 import io.github.wordbar.data.catalog.CatalogWordEntity
 import io.github.wordbar.data.catalog.DictBookEntity
 import io.github.wordbar.model.DateWordCount
+import io.github.wordbar.model.StatsSummary
 import io.github.wordbar.model.TransItem
 import io.github.wordbar.model.WordEntry
 import io.github.wordbar.model.WordProgress
 import io.github.wordbar.model.WordbookIds
+import io.github.wordbar.model.WordbookMeta
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -273,6 +278,76 @@ class WordbookAndHistoryTest {
         assertEquals("inspect", wordsAfterDelete[0].second.wordLower)
         assertEquals(1, repo.observeLearnedWordCount().first())
         assertEquals(1, repo.observeRecentLearnedCount(setOf("2026-12-10", "2026-12-09")).first())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun deletingCustomBookImmediatelyUpdatesStatsSummaryAndWordbookCounts() = runTest {
+        val repo = RoomWordRepository(InMemoryCatalogDao(), InMemoryUserDao())
+        repo.saveCustomBook(
+            dictKey = "custom_unique",
+            name = "自定义独有词书",
+            words = listOf(
+                WordEntry(0L, "custom_unique", "zephyr", "zephyr", "", "", listOf(TransItem("n", "微风")), emptyList(), emptyList()),
+            ),
+        )
+
+        repo.markWordLearned("inspect", dateKey = "2026-12-10", nowMillis = 1000L)
+        repo.markWordLearned("zephyr", dateKey = "2026-12-10", nowMillis = 2000L)
+
+        val customWb = repo.createWordbook("专项词本", nowMillis = 100L)
+        repo.addWordToWordbook(WordbookIds.DEFAULT_VOCAB, "inspect", nowMillis = 200L)
+        repo.addWordToWordbook(WordbookIds.DEFAULT_VOCAB, "zephyr", nowMillis = 300L)
+        repo.addWordToWordbook(customWb.id, "zephyr", nowMillis = 400L)
+
+        var latestSummary: StatsSummary? = null
+        var latestWordbooks: List<WordbookMeta> = emptyList()
+        val statsJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repo.observeStatsSummary(rangeDays = 7).collect { latestSummary = it }
+        }
+        val wordbooksJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            repo.observeWordbooks().collect { latestWordbooks = it }
+        }
+
+        // Before deletion: both built-in and custom words count in stats & wordbooks
+        assertEquals(2, repo.getStatsSummary(rangeDays = 7).totalLearnedWords)
+        assertEquals(2, repo.observeStatsSummary(rangeDays = 7).first().totalLearnedWords)
+        assertEquals(2, latestSummary?.totalLearnedWords)
+
+        val booksBefore = repo.getAllWordbooks().associateBy { it.id }
+        val observedBooksBefore = repo.observeWordbooks().first().associateBy { it.id }
+        assertEquals(2, booksBefore[WordbookIds.DEFAULT_VOCAB]?.wordCount)
+        assertEquals(1, booksBefore[customWb.id]?.wordCount)
+        assertEquals(2, observedBooksBefore[WordbookIds.DEFAULT_VOCAB]?.wordCount)
+        assertEquals(1, observedBooksBefore[customWb.id]?.wordCount)
+        assertEquals(2, latestWordbooks.associateBy { it.id }[WordbookIds.DEFAULT_VOCAB]?.wordCount)
+        assertEquals(1, latestWordbooks.associateBy { it.id }[customWb.id]?.wordCount)
+
+        // Delete custom book -> orphaned "zephyr" must immediately drop from stats & wordbook badges
+        repo.deleteCustomBook("custom_unique")
+
+        assertEquals(1, repo.getStatsSummary(rangeDays = 7).totalLearnedWords)
+        assertEquals(1, repo.observeStatsSummary(rangeDays = 7).first().totalLearnedWords)
+        assertEquals(1, latestSummary?.totalLearnedWords)
+
+        val booksAfter = repo.getAllWordbooks().associateBy { it.id }
+        val observedBooksAfter = repo.observeWordbooks().first().associateBy { it.id }
+        val liveBooksAfter = latestWordbooks.associateBy { it.id }
+
+        val defaultWordsAfter = repo.getWordsInWordbook(WordbookIds.DEFAULT_VOCAB)
+        val customWordsAfter = repo.getWordsInWordbook(customWb.id)
+        assertEquals(listOf("inspect"), defaultWordsAfter.map { it.wordLower })
+        assertTrue(customWordsAfter.isEmpty())
+
+        assertEquals(defaultWordsAfter.size, booksAfter[WordbookIds.DEFAULT_VOCAB]?.wordCount)
+        assertEquals(customWordsAfter.size, booksAfter[customWb.id]?.wordCount)
+        assertEquals(defaultWordsAfter.size, observedBooksAfter[WordbookIds.DEFAULT_VOCAB]?.wordCount)
+        assertEquals(customWordsAfter.size, observedBooksAfter[customWb.id]?.wordCount)
+        assertEquals(defaultWordsAfter.size, liveBooksAfter[WordbookIds.DEFAULT_VOCAB]?.wordCount)
+        assertEquals(customWordsAfter.size, liveBooksAfter[customWb.id]?.wordCount)
+
+        statsJob.cancel()
+        wordbooksJob.cancel()
     }
 
     @Test

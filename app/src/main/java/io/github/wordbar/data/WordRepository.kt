@@ -8,7 +8,6 @@ import io.github.wordbar.data.user.DailyStatEntity
 import io.github.wordbar.data.user.SearchHistoryEntity
 import io.github.wordbar.data.user.UserDao
 import io.github.wordbar.data.user.WordProgressEntity
-import io.github.wordbar.data.user.WordbookCountRow
 import io.github.wordbar.data.user.WordbookEntity
 import io.github.wordbar.data.user.WordbookEntryEntity
 import io.github.wordbar.model.ActiveBookProgress
@@ -549,23 +548,33 @@ class RoomWordRepository(
 
     override suspend fun getAllWordbooks(): List<WordbookMeta> {
         ensureDefaultWordbookLocked()
-        return mapWordbooks(userDao.getAllWordbooks(), userDao.getWordbookCounts())
+        return mapWordbooksWithExistingCounts(
+            books = userDao.getAllWordbooks(),
+            entries = userDao.getAllWordbookEntries(),
+        )
     }
 
     override fun observeWordbooks(): Flow<List<WordbookMeta>> {
         return combine(
             userDao.observeWordbooks(),
-            userDao.observeWordbookCounts(),
-        ) { books, counts ->
-            mapWordbooks(books, counts)
+            userDao.observeAllWordbookEntries(),
+            userDao.observeAllCustomBooks(),
+        ) { books, entries, _ ->
+            mapWordbooksWithExistingCounts(books, entries)
         }.onStart { ensureDefaultWordbook() }
     }
 
-    private fun mapWordbooks(
+    private suspend fun mapWordbooksWithExistingCounts(
         books: List<WordbookEntity>,
-        counts: List<WordbookCountRow>,
+        entries: List<WordbookEntryEntity>,
     ): List<WordbookMeta> {
-        val countMap = counts.associate { it.bookId to it.count }
+        val existingLowers = resolveExistingLowers(entries.map { it.wordLower })
+        val countMap = HashMap<String, Int>(books.size)
+        for (entry in entries) {
+            if (entry.wordLower in existingLowers) {
+                countMap[entry.bookId] = (countMap[entry.bookId] ?: 0) + 1
+            }
+        }
         return books.sortedWith(
             compareByDescending<WordbookEntity> { it.isDefault }
                 .thenBy { it.sortOrder }
@@ -815,7 +824,7 @@ class RoomWordRepository(
 
     override suspend fun getStatsSummary(rangeDays: Int, today: LocalDate): StatsSummary {
         val daily = userDao.getAllDailyStats().map { it.toModel() }
-        val progress = userDao.getAllProgress().map { it.toModel() }
+        val progress = filterExistingProgress(userDao.getAllProgress())
         return StatsCalculator.buildSummary(daily, progress, today, rangeDays)
     }
 
@@ -823,14 +832,27 @@ class RoomWordRepository(
         return combine(
             userDao.observeAllDailyStats(),
             userDao.observeAllProgress(),
-        ) { daily, progress ->
+            userDao.observeAllCustomBooks(),
+        ) { daily, progress, _ ->
             StatsCalculator.buildSummary(
                 dailyStats = daily.map { it.toModel() },
-                progressList = progress.map { it.toModel() },
+                progressList = filterExistingProgress(progress),
                 today = LocalDate.now(),
                 rangeDays = rangeDays,
             )
         }
+    }
+
+    private suspend fun filterExistingProgress(
+        progress: List<WordProgressEntity>,
+    ): List<WordProgress> {
+        if (progress.isEmpty()) return emptyList()
+        val existingLowers = resolveExistingLowers(progress.map { it.wordLower })
+        return progress
+            .asSequence()
+            .filter { it.wordLower in existingLowers }
+            .map { it.toModel() }
+            .toList()
     }
 
     override suspend fun getAllDailyStats(): List<DailyStat> {

@@ -344,6 +344,15 @@ internal class InMemoryUserDao : UserDao {
                 .thenBy { it.wordLower },
         )
 
+    override fun observeAllWordbookEntries(): Flow<List<WordbookEntryEntity>> =
+        wordbookEntriesFlow.map { list ->
+            list.sortedWith(
+                compareBy<WordbookEntryEntity> { it.bookId }
+                    .thenByDescending { it.addedMillis }
+                    .thenBy { it.wordLower },
+            )
+        }
+
     override suspend fun upsertWordbookEntry(entry: WordbookEntryEntity) {
         wordbookEntries[entry.bookId to entry.wordLower] = entry
         refreshWordbookEntriesFlow()

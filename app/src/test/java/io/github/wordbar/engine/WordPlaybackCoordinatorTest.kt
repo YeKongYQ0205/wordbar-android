@@ -334,6 +334,7 @@ class WordPlaybackCoordinatorTest {
     fun toggleFavoriteUpdatesDefaultVocabWithoutModifyingLearnedCounts() = runTest {
         val fixture = createFixture()
         fixture.coordinator.ensureInitialized()
+        fixture.coordinator.setOverlayRunning(true)
         assertEquals("alpha", fixture.coordinator.snapshot.value.currentWord?.word)
         assertFalse(fixture.coordinator.snapshot.value.isCurrentFavorite)
 
@@ -353,6 +354,49 @@ class WordPlaybackCoordinatorTest {
         assertEquals("已移出生词本", fixture.coordinator.snapshot.value.toastMessage)
         assertEquals(0, fixture.coordinator.snapshot.value.activeBookLearnedCount)
         assertEquals(0, fixture.coordinator.snapshot.value.todayLearned)
+    }
+
+    @Test
+    fun toastMessageSuppressedWhenOverlayStoppedAndClearedOnOverlayStart() = runTest {
+        val fixture = createFixture()
+        fixture.coordinator.ensureInitialized()
+        assertFalse(fixture.coordinator.snapshot.value.isOverlayRunning)
+
+        // toggleFavorite while overlay is NOT running must update favorite state without setting toastMessage
+        assertTrue(fixture.coordinator.toggleFavorite("alpha"))
+        assertTrue(fixture.coordinator.snapshot.value.isCurrentFavorite)
+        assertNull(fixture.coordinator.snapshot.value.toastMessage)
+
+        assertFalse(fixture.coordinator.toggleFavorite("alpha"))
+        assertFalse(fixture.coordinator.snapshot.value.isCurrentFavorite)
+        assertNull(fixture.coordinator.snapshot.value.toastMessage)
+
+        // prepareSession returning EMPTY_LEARNED must NOT populate toastMessage
+        assertEquals(SessionStartResult.EMPTY_LEARNED, fixture.coordinator.prepareSession(StudySessionMode.REVIEW))
+        assertNull(fixture.coordinator.snapshot.value.toastMessage)
+
+        // prepareSession returning EMPTY_UNLEARNED must NOT populate toastMessage
+        fixture.repo.markWordLearned("alpha", dateKey = "2026-12-10")
+        fixture.repo.markWordLearned("beta", dateKey = "2026-12-10")
+        fixture.repo.markWordLearned("gamma", dateKey = "2026-12-10")
+        assertEquals(SessionStartResult.EMPTY_UNLEARNED, fixture.coordinator.prepareSession(StudySessionMode.LEARN))
+        assertNull(fixture.coordinator.snapshot.value.toastMessage)
+
+        // Any prior toastMessage (e.g. jumpToWord) must be cleared when overlay transitions to running
+        val gamma = fixture.repo.getWordById(3L)!!
+        fixture.coordinator.jumpToWord(gamma)
+        assertEquals("已定位到 gamma", fixture.coordinator.snapshot.value.toastMessage)
+
+        fixture.coordinator.setOverlayRunning(true)
+        assertTrue(fixture.coordinator.snapshot.value.isOverlayRunning)
+        assertNull(fixture.coordinator.snapshot.value.toastMessage)
+
+        // Any active overlay toast must also clear when overlay stops
+        assertTrue(fixture.coordinator.toggleFavorite("gamma"))
+        assertEquals("已加入生词本 ★", fixture.coordinator.snapshot.value.toastMessage)
+        fixture.coordinator.setOverlayRunning(false)
+        assertFalse(fixture.coordinator.snapshot.value.isOverlayRunning)
+        assertNull(fixture.coordinator.snapshot.value.toastMessage)
     }
 
     @Test

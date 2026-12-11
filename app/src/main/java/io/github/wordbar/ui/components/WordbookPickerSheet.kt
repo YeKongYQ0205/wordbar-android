@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import io.github.wordbar.di.AppContainer
 import io.github.wordbar.model.WordbookIds
 import io.github.wordbar.model.WordbookMeta
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -84,7 +85,7 @@ fun WordbookPickerSheet(
     val scope = rememberCoroutineScope()
     val writeMutex = remember { Mutex() }
 
-    val wordbooks by remember { container.wordRepository.observeWordbooks() }
+    val wordbooks by remember(container) { container.wordRepository.observeWordbooks() }
         .collectAsState(initial = emptyList())
     var selectedBookIds by remember(normalizedLower) { mutableStateOf<Set<String>>(emptySet()) }
     var isLoadingMembership by remember(normalizedLower) { mutableStateOf(true) }
@@ -95,7 +96,7 @@ fun WordbookPickerSheet(
     var isCreating by remember { mutableStateOf(false) }
     val inputFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(normalizedLower) {
+    LaunchedEffect(container, normalizedLower) {
         isLoadingMembership = true
         selectedBookIds = if (normalizedLower.isEmpty()) {
             emptySet()
@@ -113,17 +114,24 @@ fun WordbookPickerSheet(
 
     fun toggleWordbook(book: WordbookMeta) {
         if (normalizedLower.isEmpty() || isLoadingMembership) return
-        scope.launch {
+        val deferred = container.appScope.async {
             writeMutex.withLock {
-                val currentlySelected = book.id in selectedBookIds
-                if (book.id == WordbookIds.DEFAULT_VOCAB) {
-                    container.coordinator.toggleFavorite(normalizedLower)
-                } else if (currentlySelected) {
-                    container.wordRepository.removeWordFromWordbook(book.id, normalizedLower)
-                } else {
-                    container.wordRepository.addWordToWordbook(book.id, normalizedLower)
+                runCatching {
+                    val currentlySelected = book.id in container.wordRepository.getWordbookIdsForWord(normalizedLower)
+                    if (book.id == WordbookIds.DEFAULT_VOCAB) {
+                        container.coordinator.toggleFavorite(normalizedLower)
+                    } else if (currentlySelected) {
+                        container.wordRepository.removeWordFromWordbook(book.id, normalizedLower)
+                    } else {
+                        container.wordRepository.addWordToWordbook(book.id, normalizedLower)
+                    }
+                    container.wordRepository.getWordbookIdsForWord(normalizedLower)
                 }
-                selectedBookIds = container.wordRepository.getWordbookIdsForWord(normalizedLower)
+            }
+        }
+        scope.launch {
+            deferred.await().onSuccess { updatedIds ->
+                selectedBookIds = updatedIds
                 onUpdated?.invoke()
             }
         }
@@ -138,16 +146,19 @@ fun WordbookPickerSheet(
         if (isCreating || normalizedLower.isEmpty()) return
         isCreating = true
         createError = null
+        val deferred = container.appScope.async {
+            writeMutex.withLock {
+                runCatching {
+                    val created = container.wordRepository.createWordbook(trimmed)
+                    container.wordRepository.addWordToWordbook(created.id, normalizedLower)
+                    container.wordRepository.getWordbookIdsForWord(normalizedLower)
+                }
+            }
+        }
         scope.launch {
             try {
-                val result = writeMutex.withLock {
-                    runCatching {
-                        val created = container.wordRepository.createWordbook(trimmed)
-                        container.wordRepository.addWordToWordbook(created.id, normalizedLower)
-                        selectedBookIds = container.wordRepository.getWordbookIdsForWord(normalizedLower)
-                    }
-                }
-                result.onSuccess {
+                deferred.await().onSuccess { updatedIds ->
+                    selectedBookIds = updatedIds
                     newBookName = ""
                     showCreateInput = false
                     createError = null

@@ -175,9 +175,7 @@ fun HomeScreen(
             .statusBarsPadding(),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp),
+            modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(modifier = Modifier.weight(1.15f))
@@ -185,7 +183,7 @@ fun HomeScreen(
             BounceSurface(
                 onClick = onNavigateToSearch,
                 modifier = Modifier
-                    .fillMaxWidth(0.84f)
+                    .fillMaxWidth(0.78f)
                     .height(52.dp),
                 shape = RoundedCornerShape(26.dp),
                 color = MaterialTheme.colorScheme.surface,

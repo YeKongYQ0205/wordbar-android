@@ -212,6 +212,9 @@ interface UserDao {
     @Query("SELECT * FROM wordbook_entries ORDER BY book_id ASC, added_millis DESC, word_lower ASC")
     suspend fun getAllWordbookEntries(): List<WordbookEntryEntity>
 
+    @Query("SELECT * FROM wordbook_entries ORDER BY book_id ASC, added_millis DESC, word_lower ASC")
+    fun observeAllWordbookEntries(): Flow<List<WordbookEntryEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertWordbookEntry(entry: WordbookEntryEntity)
 

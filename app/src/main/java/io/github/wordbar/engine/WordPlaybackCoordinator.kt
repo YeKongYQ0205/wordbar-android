@@ -140,11 +140,9 @@ class DefaultWordPlaybackCoordinator(
         val learnedIds = filterPoolIds(pool, learned = true)
 
         if (mode == StudySessionMode.LEARN && unlearnedIds.isEmpty()) {
-            _snapshot.update { it.copy(toastMessage = "本词书已学完，可点击回顾") }
             return@withLock SessionStartResult.EMPTY_UNLEARNED
         }
         if (mode == StudySessionMode.REVIEW && learnedIds.isEmpty()) {
-            _snapshot.update { it.copy(toastMessage = "当前词书暂无已学单词，请先学习") }
             return@withLock SessionStartResult.EMPTY_LEARNED
         }
 
@@ -269,8 +267,12 @@ class DefaultWordPlaybackCoordinator(
         val isFav = repository.toggleDefaultFavorite(key)
         val cur = _snapshot.value.currentWord
         if (cur != null && cur.wordLower == key) {
-            val msg = if (isFav) "已加入生词本 ★" else "已移出生词本"
             _snapshot.update { prev ->
+                val msg = if (prev.isOverlayRunning) {
+                    if (isFav) "已加入生词本 ★" else "已移出生词本"
+                } else {
+                    null
+                }
                 prev.copy(
                     isCurrentFavorite = isFav,
                     toastMessage = msg,
@@ -325,7 +327,7 @@ class DefaultWordPlaybackCoordinator(
     }
 
     override fun setOverlayRunning(running: Boolean) {
-        _snapshot.update { it.copy(isOverlayRunning = running) }
+        _snapshot.update { it.copy(isOverlayRunning = running, toastMessage = null) }
     }
 
     override fun speakCurrent(accentOverride: Accent?) {

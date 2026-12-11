@@ -93,6 +93,7 @@ import io.github.wordbar.di.AppContainer
 import io.github.wordbar.model.ActiveBookProgress
 import io.github.wordbar.model.DailyStat
 import io.github.wordbar.model.DictMeta
+import io.github.wordbar.model.StatsSummary
 import io.github.wordbar.ui.components.BounceSurface
 import io.github.wordbar.ui.components.bounceClickable
 import kotlinx.coroutines.Dispatchers
@@ -138,9 +139,12 @@ fun StatsScreen(container: AppContainer) {
 
     var rangeDays by rememberSaveable { mutableIntStateOf(7) }
     var chartMetric by rememberSaveable { mutableStateOf(ChartMetric.LEARNED) }
-    val summary by remember(container, rangeDays) {
-        container.wordRepository.observeStatsSummary(rangeDays)
-    }.collectAsState(initial = null)
+    var summary by remember(container) { mutableStateOf<StatsSummary?>(null) }
+    LaunchedEffect(container, rangeDays) {
+        container.wordRepository.observeStatsSummary(rangeDays).collect {
+            summary = it
+        }
+    }
     var selectedBarIndex by remember(rangeDays) { mutableIntStateOf(-1) }
     var showDictPicker by rememberSaveable { mutableStateOf(false) }
 
