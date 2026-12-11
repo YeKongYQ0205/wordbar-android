@@ -163,7 +163,6 @@ fun BounceSurface(
     ) {
         Box(
             contentAlignment = contentAlignment,
-            propagateMinConstraints = true,
             content = content,
         )
     }
