@@ -2,30 +2,28 @@ package io.github.wordbar.data.user
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "word_progress",
     indices = [
-        Index(value = ["mastery"], name = "idx_progress_mastery"),
-        Index(value = ["is_favorite"], name = "idx_progress_favorite"),
+        Index(value = ["learned_date"], name = "idx_progress_learned_date"),
     ],
 )
 data class WordProgressEntity(
     @PrimaryKey
     @ColumnInfo(name = "word_lower")
     val wordLower: String,
-    @ColumnInfo(name = "mastery")
-    val mastery: String, // NEW | UNKNOWN | KNOWN
-    @ColumnInfo(name = "is_favorite")
-    val isFavorite: Boolean,
+    @ColumnInfo(name = "learned_date")
+    val learnedDate: String? = null,
+    @ColumnInfo(name = "learned_millis")
+    val learnedMillis: Long = 0L,
+    @ColumnInfo(name = "last_reviewed_millis")
+    val lastReviewedMillis: Long = 0L,
     @ColumnInfo(name = "seen_count")
-    val seenCount: Int,
-    @ColumnInfo(name = "unknown_streak")
-    val unknownStreak: Int,
-    @ColumnInfo(name = "last_updated_millis")
-    val lastUpdatedMillis: Long,
+    val seenCount: Int = 0,
 )
 
 @Entity(tableName = "daily_stats")
@@ -33,10 +31,70 @@ data class DailyStatEntity(
     @PrimaryKey
     @ColumnInfo(name = "date_key")
     val dateKey: String,
+    @ColumnInfo(name = "learned_count")
+    val learnedCount: Int = 0,
+    @ColumnInfo(name = "reviewed_count")
+    val reviewedCount: Int = 0,
+    @ColumnInfo(name = "study_seconds")
+    val studySeconds: Int = 0,
     @ColumnInfo(name = "shown_count")
-    val shownCount: Int,
-    @ColumnInfo(name = "marked_count")
-    val markedCount: Int,
+    val shownCount: Int = 0,
+)
+
+@Entity(tableName = "wordbooks")
+data class WordbookEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id")
+    val id: String,
+    @ColumnInfo(name = "name")
+    val name: String,
+    @ColumnInfo(name = "is_default")
+    val isDefault: Boolean = false,
+    @ColumnInfo(name = "created_millis")
+    val createdMillis: Long = 0L,
+    @ColumnInfo(name = "sort_order")
+    val sortOrder: Int = 0,
+)
+
+@Entity(
+    tableName = "wordbook_entries",
+    primaryKeys = ["book_id", "word_lower"],
+    foreignKeys = [
+        ForeignKey(
+            entity = WordbookEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["book_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["word_lower"], name = "idx_wb_entries_word"),
+        Index(value = ["book_id", "added_millis"], name = "idx_wb_entries_book_added"),
+    ],
+)
+data class WordbookEntryEntity(
+    @ColumnInfo(name = "book_id")
+    val bookId: String,
+    @ColumnInfo(name = "word_lower")
+    val wordLower: String,
+    @ColumnInfo(name = "added_millis")
+    val addedMillis: Long = 0L,
+)
+
+@Entity(
+    tableName = "search_history",
+    indices = [
+        Index(value = ["searched_millis"], name = "idx_search_history_time"),
+    ],
+)
+data class SearchHistoryEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "word_lower")
+    val wordLower: String,
+    @ColumnInfo(name = "display_word")
+    val displayWord: String,
+    @ColumnInfo(name = "searched_millis")
+    val searchedMillis: Long,
 )
 
 @Entity(tableName = "custom_books")

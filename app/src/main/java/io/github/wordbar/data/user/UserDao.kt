@@ -1,5 +1,6 @@
 package io.github.wordbar.data.user
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -8,8 +9,14 @@ import androidx.room.Transaction
 import io.github.wordbar.data.catalog.WordIdKey
 import kotlinx.coroutines.flow.Flow
 
+data class WordbookCountRow(
+    @ColumnInfo(name = "book_id") val bookId: String,
+    @ColumnInfo(name = "cnt") val count: Int,
+)
+
 @Dao
 interface UserDao {
+    // Word progress
     @Query("SELECT * FROM word_progress")
     suspend fun getAllProgress(): List<WordProgressEntity>
 
@@ -19,11 +26,23 @@ interface UserDao {
     @Query("SELECT * FROM word_progress WHERE word_lower = :wordLower LIMIT 1")
     suspend fun getProgress(wordLower: String): WordProgressEntity?
 
-    @Query("SELECT word_lower FROM word_progress WHERE mastery = :mastery ORDER BY last_updated_millis DESC")
-    suspend fun getWordLowersByMastery(mastery: String): List<String>
+    @Query(
+        """
+        SELECT * FROM word_progress
+        WHERE learned_date IS NOT NULL AND learned_date != ''
+        ORDER BY learned_date DESC, learned_millis DESC, word_lower ASC
+        """,
+    )
+    suspend fun getAllLearnedProgress(): List<WordProgressEntity>
 
-    @Query("SELECT word_lower FROM word_progress WHERE is_favorite = 1 ORDER BY last_updated_millis DESC")
-    suspend fun getFavoriteWordLowers(): List<String>
+    @Query(
+        """
+        SELECT * FROM word_progress
+        WHERE learned_date IN (:dateKeys)
+        ORDER BY learned_date DESC, learned_millis DESC, word_lower ASC
+        """,
+    )
+    suspend fun getLearnedProgressByDates(dateKeys: List<String>): List<WordProgressEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProgress(entity: WordProgressEntity)
@@ -37,6 +56,7 @@ interface UserDao {
     @Query("DELETE FROM word_progress")
     suspend fun clearProgress()
 
+    // Daily stats
     @Query("SELECT * FROM daily_stats ORDER BY date_key ASC")
     suspend fun getAllDailyStats(): List<DailyStatEntity>
 
@@ -86,11 +106,17 @@ interface UserDao {
     @Query("SELECT * FROM custom_words WHERE dict_key = :dictKey ORDER BY seq_index ASC")
     suspend fun getAllCustomWordsForBook(dictKey: String): List<CustomWordEntity>
 
+    @Query("SELECT * FROM custom_words WHERE dict_key = :dictKey ORDER BY word_lower COLLATE NOCASE ASC")
+    suspend fun getCustomWordsAlphabetical(dictKey: String): List<CustomWordEntity>
+
     @Query("UPDATE custom_books SET name = :newName WHERE dict_key = :dictKey")
     suspend fun renameCustomBook(dictKey: String, newName: String)
 
     @Query("SELECT word_lower FROM custom_words WHERE dict_key = :dictKey")
     suspend fun getCustomWordLowers(dictKey: String): List<String>
+
+    @Query("SELECT * FROM custom_words WHERE word_lower = :wordLower LIMIT 1")
+    suspend fun getFirstCustomWordByLower(wordLower: String): CustomWordEntity?
 
     @Query(
         """
@@ -140,9 +166,93 @@ interface UserDao {
         deleteCustomBook(dictKey)
     }
 
+    // Wordbooks
+    @Query("SELECT * FROM wordbooks ORDER BY is_default DESC, sort_order ASC, created_millis ASC, id ASC")
+    suspend fun getAllWordbooks(): List<WordbookEntity>
+
+    @Query("SELECT * FROM wordbooks ORDER BY is_default DESC, sort_order ASC, created_millis ASC, id ASC")
+    fun observeWordbooks(): Flow<List<WordbookEntity>>
+
+    @Query("SELECT * FROM wordbooks WHERE id = :bookId LIMIT 1")
+    suspend fun getWordbook(bookId: String): WordbookEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertWordbookIgnore(entity: WordbookEntity)
+
+    @Query("UPDATE wordbooks SET name = :newName WHERE id = :bookId")
+    suspend fun renameWordbook(bookId: String, newName: String)
+
+    @Query("DELETE FROM wordbooks WHERE id = :bookId")
+    suspend fun deleteWordbook(bookId: String)
+
+    @Query("DELETE FROM wordbooks WHERE is_default = 0")
+    suspend fun deleteNonDefaultWordbooks()
+
+    @Query("SELECT book_id, COUNT(*) AS cnt FROM wordbook_entries GROUP BY book_id")
+    suspend fun getWordbookCounts(): List<WordbookCountRow>
+
+    @Query("SELECT book_id, COUNT(*) AS cnt FROM wordbook_entries GROUP BY book_id")
+    fun observeWordbookCounts(): Flow<List<WordbookCountRow>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM wordbook_entries WHERE book_id = :bookId AND word_lower = :wordLower)")
+    suspend fun isWordInWordbook(bookId: String, wordLower: String): Boolean
+
+    @Query("SELECT word_lower FROM wordbook_entries WHERE book_id = :bookId ORDER BY added_millis DESC, word_lower ASC")
+    suspend fun getWordbookWordLowers(bookId: String): List<String>
+
+    @Query("SELECT word_lower FROM wordbook_entries WHERE book_id = :bookId ORDER BY added_millis DESC, word_lower ASC")
+    fun observeWordbookWordLowers(bookId: String): Flow<List<String>>
+
+    @Query("SELECT book_id FROM wordbook_entries WHERE word_lower = :wordLower")
+    suspend fun getWordbookIdsForWord(wordLower: String): List<String>
+
+    @Query("SELECT * FROM wordbook_entries WHERE word_lower = :wordLower")
+    suspend fun getEntriesForWord(wordLower: String): List<WordbookEntryEntity>
+
+    @Query("SELECT * FROM wordbook_entries ORDER BY book_id ASC, added_millis DESC, word_lower ASC")
+    suspend fun getAllWordbookEntries(): List<WordbookEntryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWordbookEntry(entry: WordbookEntryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun upsertWordbookEntriesIgnore(entries: List<WordbookEntryEntity>)
+
+    @Query("DELETE FROM wordbook_entries WHERE book_id = :bookId AND word_lower = :wordLower")
+    suspend fun deleteWordbookEntry(bookId: String, wordLower: String)
+
+    @Query("DELETE FROM wordbook_entries WHERE book_id = :bookId")
+    suspend fun deleteWordbookEntries(bookId: String)
+
+    @Query("DELETE FROM wordbook_entries")
+    suspend fun clearAllWordbookEntries()
+
+    // Search history
+    @Query("SELECT * FROM search_history ORDER BY searched_millis DESC, word_lower ASC LIMIT :limit")
+    fun observeSearchHistory(limit: Int = 50): Flow<List<SearchHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSearchHistory(entry: SearchHistoryEntity)
+
+    @Query(
+        """
+        DELETE FROM search_history
+        WHERE word_lower NOT IN (
+            SELECT word_lower FROM search_history
+            ORDER BY searched_millis DESC, word_lower ASC
+            LIMIT :limit
+        )
+        """,
+    )
+    suspend fun trimSearchHistory(limit: Int = 50)
+
+    @Query("DELETE FROM search_history")
+    suspend fun clearSearchHistory()
+
     @Transaction
     suspend fun resetAllLearningData() {
         clearProgress()
         clearDailyStats()
+        clearSearchHistory()
     }
 }

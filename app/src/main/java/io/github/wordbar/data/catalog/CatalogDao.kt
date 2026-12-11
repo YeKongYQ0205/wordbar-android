@@ -23,6 +23,12 @@ interface CatalogDao {
     @Query("SELECT * FROM catalog_words WHERE dict_key = :dictKey ORDER BY seq_index ASC LIMIT :limit OFFSET :offset")
     suspend fun getWordsForDictPaged(dictKey: String, limit: Int, offset: Int): List<CatalogWordEntity>
 
+    @Query("SELECT * FROM catalog_words WHERE dict_key = :dictKey ORDER BY word_lower COLLATE NOCASE ASC")
+    suspend fun getWordsForDictAlphabetical(dictKey: String): List<CatalogWordEntity>
+
+    @Query("SELECT * FROM catalog_words WHERE word_lower = :wordLower LIMIT 1")
+    suspend fun getFirstWordByLower(wordLower: String): CatalogWordEntity?
+
     @Query(
         """
         SELECT * FROM catalog_words
