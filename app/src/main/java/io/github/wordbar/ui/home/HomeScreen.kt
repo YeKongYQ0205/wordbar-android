@@ -269,7 +269,7 @@ fun HomeScreen(
                     onLongPressBar = {},
                     onSwipeNext = {
                         scope.launch {
-                            container.coordinator.nextWord(countAsShown = false, allowAutoSpeak = true, syncWidgetImmediately = true)
+                            container.coordinator.nextWord(recordStudyProgress = false, allowAutoSpeak = true, syncWidgetImmediately = true)
                         }
                     },
                     onSwipePrev = { scope.launch { container.coordinator.prevWord() } },
@@ -280,7 +280,7 @@ fun HomeScreen(
                     onTogglePause = { container.coordinator.togglePaused() },
                     onNext = {
                         scope.launch {
-                            container.coordinator.nextWord(countAsShown = false, allowAutoSpeak = true, syncWidgetImmediately = true)
+                            container.coordinator.nextWord(recordStudyProgress = false, allowAutoSpeak = true, syncWidgetImmediately = true)
                         }
                     },
                     onSpeak = { container.coordinator.speakCurrent() },

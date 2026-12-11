@@ -1,11 +1,13 @@
 package io.github.wordbar.engine
 
+import io.github.wordbar.data.DictPool
 import io.github.wordbar.data.WordRepository
 import io.github.wordbar.data.prefs.SettingsRepository
 import io.github.wordbar.model.Accent
 import io.github.wordbar.model.DisplaySettings
 import io.github.wordbar.model.MasteryStatus
 import io.github.wordbar.model.PlaybackSnapshot
+import io.github.wordbar.model.StudySessionMode
 import io.github.wordbar.model.VirtualDictKeys
 import io.github.wordbar.model.WordEntry
 import io.github.wordbar.model.WordProgress
@@ -24,22 +26,23 @@ object NoOpWidgetSyncBridge : WidgetSyncBridge {
     override fun requestSync(urgent: Boolean) = Unit
 }
 
+enum class SessionStartResult { STARTED, EMPTY_UNLEARNED, EMPTY_LEARNED }
+
 interface WordPlaybackCoordinator {
     val snapshot: StateFlow<PlaybackSnapshot>
     val settings: StateFlow<DisplaySettings>
     suspend fun ensureInitialized()
     suspend fun updateSettings(transform: (DisplaySettings) -> DisplaySettings): DisplaySettings
     suspend fun switchDict(dictKey: String)
+    suspend fun prepareSession(mode: StudySessionMode): SessionStartResult
     suspend fun nextWord(
-        countAsShown: Boolean = true,
+        recordStudyProgress: Boolean = true,
         allowAutoSpeak: Boolean = true,
         syncWidgetImmediately: Boolean = true,
     ): WordEntry?
     suspend fun prevWord(): WordEntry?
-    suspend fun markMastery(wordLower: String, status: MasteryStatus)
-    suspend fun markMasteryAndNext(expectedWordLower: String, status: MasteryStatus): WordEntry?
-    suspend fun undoLastMark(): Boolean
     suspend fun toggleFavorite(wordLower: String): Boolean
+    suspend fun addStudySeconds(deltaSeconds: Int)
     suspend fun jumpToWord(word: WordEntry)
     fun setPaused(paused: Boolean)
     fun togglePaused()
@@ -49,6 +52,18 @@ interface WordPlaybackCoordinator {
     fun clearToast()
     suspend fun resetAllProgress()
     suspend fun refreshAfterExternalDataChange()
+
+    @Deprecated("v1 bridge — remove in Task 2.3/4.3")
+    @Suppress("DEPRECATION")
+    suspend fun markMastery(wordLower: String, status: MasteryStatus) = Unit
+
+    @Deprecated("v1 bridge — remove in Task 2.3/4.3")
+    @Suppress("DEPRECATION")
+    suspend fun markMasteryAndNext(expectedWordLower: String, status: MasteryStatus): WordEntry? =
+        nextWord(recordStudyProgress = status == MasteryStatus.KNOWN)
+
+    @Deprecated("v1 bridge — remove in Task 2.3/4.3")
+    suspend fun undoLastMark(): Boolean = false
 }
 
 class DefaultWordPlaybackCoordinator(
@@ -59,18 +74,15 @@ class DefaultWordPlaybackCoordinator(
     @Volatile var widgetSyncBridge: WidgetSyncBridge = NoOpWidgetSyncBridge,
 ) : WordPlaybackCoordinator {
 
-    private data class UndoRecord(
-        val wordId: Long,
-        val wordLower: String,
-        val previousProgress: WordProgress?,
-        val dictKey: String,
-    )
-
     private val mutex = Mutex()
     private var initialized = false
     private var currentDictName: String = "大学英语四级"
     private var lastPersistedWordId: Long = -1L
-    private var lastUndo: UndoRecord? = null
+
+    // Session-local back/forward history stack so prevWord() can revisit newly-learned words without un-learning them.
+    private val recentBackStack = ArrayDeque<Long>()
+    private val forwardRedoStack = ArrayDeque<Long>()
+    private var activeOverrideWordId: Long? = null
 
     private val _settings = MutableStateFlow(DisplaySettings())
     override val settings: StateFlow<DisplaySettings> = _settings.asStateFlow()
@@ -79,12 +91,7 @@ class DefaultWordPlaybackCoordinator(
     override val snapshot: StateFlow<PlaybackSnapshot> = _snapshot.asStateFlow()
 
     override suspend fun ensureInitialized() = mutex.withLock {
-        if (initialized) return
-        val loaded = settingsRepository.getCurrent()
-        _settings.value = loaded
-        lastPersistedWordId = settingsRepository.getLastWordId()
-        reloadQueueLocked(loaded, restoreLastWord = true)
-        initialized = true
+        ensureInitLocked()
     }
 
     override suspend fun updateSettings(
@@ -95,53 +102,152 @@ class DefaultWordPlaybackCoordinator(
         _settings.value = updated
         if (!initialized) {
             lastPersistedWordId = settingsRepository.getLastWordId()
-            reloadQueueLocked(updated, restoreLastWord = true)
+            reloadQueueLocked(updated, restoreLastWord = true, allowAutoFallback = true, publish = true)
             initialized = true
         } else {
             val dictChanged = updated.dictKey != old.dictKey
-            val queueRuleChanged = updated.playOrder != old.playOrder ||
-                updated.skipKnown != old.skipKnown ||
-                updated.boostUnknown != old.boostUnknown
-            if (dictChanged) {
-                lastUndo = null
-                reloadQueueLocked(updated, restoreLastWord = false)
-            } else if (queueRuleChanged) {
-                val curId = queueEngine.currentId()
-                reloadQueueLocked(updated, restoreLastWord = false, publish = false)
-                if (curId != null) queueEngine.seekTo(curId)
-                publishCurrentLocked(updated, toast = null, clearPreviousToast = true)
-            } else {
-                _snapshot.update { it.copy(dailyGoal = updated.dailyGoal) }
+            val sessionModeChanged = updated.sessionMode != old.sessionMode
+            val playOrderChanged = updated.playOrder != old.playOrder
+            when {
+                dictChanged -> {
+                    clearSessionHistoryLocked()
+                    settingsRepository.saveLastWordId(-1L)
+                    lastPersistedWordId = -1L
+                    reloadQueueLocked(updated, restoreLastWord = false, allowAutoFallback = true, publish = true)
+                }
+                sessionModeChanged -> {
+                    clearSessionHistoryLocked()
+                    reloadQueueLocked(updated, restoreLastWord = false, allowAutoFallback = true, publish = true)
+                }
+                playOrderChanged -> {
+                    val curId = currentDisplayWordIdLocked()
+                    reloadQueueLocked(updated, restoreLastWord = false, allowAutoFallback = false, publish = false)
+                    if (activeOverrideWordId == null && curId != null) {
+                        queueEngine.seekTo(curId)
+                    }
+                    publishCurrentLocked(_settings.value, toast = null, clearPreviousToast = true)
+                }
+                else -> {
+                    @Suppress("DEPRECATION")
+                    _snapshot.update { it.copy(dailyGoal = updated.dailyGoal) }
+                }
             }
         }
         widgetSyncBridge.requestSync(urgent = true)
-        updated
+        _settings.value
     }
 
-    override suspend fun switchDict(dictKey: String) {
+    override suspend fun switchDict(dictKey: String) = mutex.withLock {
+        clearSessionHistoryLocked()
         settingsRepository.saveLastWordId(-1L)
         lastPersistedWordId = -1L
-        updateSettings { it.copy(dictKey = dictKey, lastWordId = -1L) }
+        val updated = settingsRepository.update { it.copy(dictKey = dictKey, lastWordId = -1L) }
+        _settings.value = updated
+        reloadQueueLocked(updated, restoreLastWord = false, allowAutoFallback = true, publish = true)
+        initialized = true
+        widgetSyncBridge.requestSync(urgent = true)
+    }
+
+    override suspend fun prepareSession(mode: StudySessionMode): SessionStartResult = mutex.withLock {
+        ensureInitLocked()
+        val cfg = _settings.value
+        val pool = repository.loadDictPool(cfg.dictKey)
+        currentDictName = pool.dictName
+
+        val unlearnedIds = filterPoolIds(pool, learned = false)
+        val learnedIds = filterPoolIds(pool, learned = true)
+
+        if (mode == StudySessionMode.LEARN && unlearnedIds.isEmpty()) {
+            _snapshot.update { it.copy(toastMessage = "本词书已学完，可点击回顾") }
+            return@withLock SessionStartResult.EMPTY_UNLEARNED
+        }
+        if (mode == StudySessionMode.REVIEW && learnedIds.isEmpty()) {
+            _snapshot.update { it.copy(toastMessage = "当前词书暂无已学单词，请先学习") }
+            return@withLock SessionStartResult.EMPTY_LEARNED
+        }
+
+        clearSessionHistoryLocked()
+        val nextCfg = if (cfg.sessionMode != mode || pool.dictKey != cfg.dictKey) {
+            settingsRepository.update { it.copy(dictKey = pool.dictKey, sessionMode = mode) }
+        } else {
+            cfg
+        }
+        _settings.value = nextCfg
+
+        val targetIds = if (mode == StudySessionMode.LEARN) unlearnedIds else learnedIds
+        queueEngine.rebuild(targetIds, nextCfg.playOrder)
+        val word = publishCurrentLocked(nextCfg, toast = null, clearPreviousToast = true)
+        persistLastWordIdLocked(word?.id ?: -1L)
+        widgetSyncBridge.requestSync(urgent = true)
+        SessionStartResult.STARTED
     }
 
     override suspend fun nextWord(
-        countAsShown: Boolean,
+        recordStudyProgress: Boolean,
         allowAutoSpeak: Boolean,
         syncWidgetImmediately: Boolean,
     ): WordEntry? = mutex.withLock {
         ensureInitLocked()
-        val cfg = _settings.value
-        val (_, wrapped) = queueEngine.nextId()
-        if (countAsShown && queueEngine.currentId() != null) {
-            repository.incrementShown(delta = 1)
-        }
+        var cfg = _settings.value
         var toast: String? = null
-        if (wrapped) {
-            reloadQueueLocked(cfg, restoreLastWord = false, publish = false)
-            if (queueEngine.fellBackBecauseAllKnown) {
-                toast = "本词库已全部掌握，开启新一轮复习"
+
+        if (forwardRedoStack.isNotEmpty()) {
+            val curId = currentDisplayWordIdLocked()
+            if (curId != null) {
+                pushHistory(recentBackStack, curId)
+            }
+            val nextId = forwardRedoStack.removeLast()
+            activeOverrideWordId = if (queueEngine.seekTo(nextId)) null else nextId
+        } else {
+            val curId = currentDisplayWordIdLocked()
+            val curWord = curId?.let { repository.getWordById(it) }
+
+            when (cfg.sessionMode) {
+                StudySessionMode.LEARN -> {
+                    if (recordStudyProgress && curWord != null) {
+                        pushHistory(recentBackStack, curWord.id)
+                        repository.markWordLearned(curWord.wordLower)
+                        val wrapped = queueEngine.removeAllAndAdvance(curWord.id)
+                        activeOverrideWordId = null
+                        if (queueEngine.size() == 0) {
+                            val (exhaustedCfg, exhaustionToast) = handleLearnQueueExhaustedLocked(cfg)
+                            cfg = exhaustedCfg
+                            toast = exhaustionToast
+                        } else if (wrapped) {
+                            reloadQueueLocked(cfg, restoreLastWord = false, allowAutoFallback = true, publish = false)
+                            cfg = _settings.value
+                        }
+                    } else {
+                        val (_, wrapped) = queueEngine.nextId()
+                        activeOverrideWordId = null
+                        if (wrapped) {
+                            reloadQueueLocked(cfg, restoreLastWord = false, allowAutoFallback = true, publish = false)
+                            cfg = _settings.value
+                        }
+                        val nextId = queueEngine.currentId()
+                        if (curWord != null && nextId != null && nextId != curWord.id) {
+                            pushHistory(recentBackStack, curWord.id)
+                        }
+                    }
+                }
+                StudySessionMode.REVIEW -> {
+                    if (recordStudyProgress && curWord != null) {
+                        repository.recordWordReviewed(curWord.wordLower)
+                    }
+                    val (_, wrapped) = queueEngine.nextId()
+                    activeOverrideWordId = null
+                    if (wrapped) {
+                        reloadQueueLocked(cfg, restoreLastWord = false, allowAutoFallback = false, publish = false)
+                        cfg = _settings.value
+                    }
+                    val nextId = queueEngine.currentId()
+                    if (curWord != null && nextId != null && nextId != curWord.id) {
+                        pushHistory(recentBackStack, curWord.id)
+                    }
+                }
             }
         }
+
         val word = publishCurrentLocked(cfg, toast = toast, clearPreviousToast = true)
         persistLastWordIdLocked(word?.id ?: -1L)
         if (allowAutoSpeak && word != null && cfg.autoSpeak && !cfg.hidePron) {
@@ -154,7 +260,17 @@ class DefaultWordPlaybackCoordinator(
     override suspend fun prevWord(): WordEntry? = mutex.withLock {
         ensureInitLocked()
         val cfg = _settings.value
-        queueEngine.prevId()
+        if (recentBackStack.isNotEmpty()) {
+            val curId = currentDisplayWordIdLocked()
+            if (curId != null) {
+                pushHistory(forwardRedoStack, curId)
+            }
+            activeOverrideWordId = recentBackStack.removeLast()
+        } else {
+            forwardRedoStack.clear()
+            activeOverrideWordId = null
+            queueEngine.prevId()
+        }
         val word = publishCurrentLocked(cfg, toast = null, clearPreviousToast = true)
         persistLastWordIdLocked(word?.id ?: -1L)
         if (word != null && cfg.autoSpeak && !cfg.hidePron) {
@@ -164,131 +280,57 @@ class DefaultWordPlaybackCoordinator(
         word
     }
 
-    override suspend fun markMastery(wordLower: String, status: MasteryStatus) = mutex.withLock {
+    override suspend fun toggleFavorite(wordLower: String): Boolean = mutex.withLock {
         ensureInitLocked()
-        markMasteryLocked(wordLower, status)
-        widgetSyncBridge.requestSync(urgent = true)
-    }
-
-    override suspend fun markMasteryAndNext(
-        expectedWordLower: String,
-        status: MasteryStatus,
-    ): WordEntry? = mutex.withLock {
-        ensureInitLocked()
-        val cur = _snapshot.value.currentWord ?: return@withLock null
-        val normalized = expectedWordLower.trim().lowercase()
-        if (cur.wordLower != normalized) {
-            return@withLock cur
-        }
-        val msg = markMasteryLocked(normalized, status)
-        val cfg = _settings.value
-
-        val effectiveSkipKnown = cfg.skipKnown && cfg.dictKey != VirtualDictKeys.KNOWN
-        val shouldRemoveFromActiveQueue = (status == MasteryStatus.KNOWN && effectiveSkipKnown) ||
-            (cfg.dictKey == VirtualDictKeys.UNKNOWN && status != MasteryStatus.UNKNOWN) ||
-            (cfg.dictKey == VirtualDictKeys.DUE_REVIEW)
-
-        val wrapped = if (shouldRemoveFromActiveQueue) {
-            queueEngine.removeAllAndAdvance(cur.id)
-        } else {
-            queueEngine.nextId().second
-        }
-
-        if (queueEngine.currentId() != null) {
-            repository.incrementShown(delta = 1)
-        }
-
-        var toast: String? = msg
-        if (wrapped || queueEngine.size() == 0) {
-            reloadQueueLocked(cfg, restoreLastWord = false, publish = false)
-            if (queueEngine.fellBackBecauseAllKnown) {
-                toast = "本词库已全部掌握，开启新一轮复习"
-            }
-        }
-        val next = publishCurrentLocked(cfg, toast = toast, clearPreviousToast = true)
-        persistLastWordIdLocked(next?.id ?: -1L)
-        if (next != null && cfg.autoSpeak && !cfg.hidePron) {
-            speechEngine.speak(next.word, cfg.accent, cfg.duckAudio, cfg.speechRate)
-        }
-        widgetSyncBridge.requestSync(urgent = true)
-        next
-    }
-
-    override suspend fun undoLastMark(): Boolean = mutex.withLock {
-        ensureInitLocked()
-        val record = lastUndo ?: return@withLock false
-        lastUndo = null
-        repository.restoreWordProgress(record.wordLower, record.previousProgress)
-        val cfg = _settings.value
-        if (cfg.dictKey == record.dictKey) {
-            queueEngine.focusWord(record.wordId)
-        }
-        val word = publishCurrentLocked(cfg, toast = "已撤回上次标记", clearPreviousToast = true)
-        persistLastWordIdLocked(word?.id ?: -1L)
-        widgetSyncBridge.requestSync(urgent = true)
-        true
-    }
-
-    private suspend fun markMasteryLocked(wordLower: String, status: MasteryStatus): String {
-        val cfg = _settings.value
+        val key = wordLower.trim().lowercase()
+        if (key.isEmpty()) return@withLock false
+        val isFav = repository.toggleDefaultFavorite(key)
         val cur = _snapshot.value.currentWord
-        val normalized = wordLower.trim().lowercase()
-        val previous = repository.getProgress(normalized)
-        val updated = repository.markMastery(normalized, status)
-
-        if (cur != null && cur.wordLower == updated.wordLower) {
-            lastUndo = UndoRecord(
-                wordId = cur.id,
-                wordLower = updated.wordLower,
-                previousProgress = previous,
-                dictKey = cfg.dictKey,
-            )
-            if (status == MasteryStatus.UNKNOWN && cfg.boostUnknown) {
-                queueEngine.enqueueSoon(cur.id)
-            } else if (status == MasteryStatus.KNOWN && cfg.skipKnown && cfg.dictKey != VirtualDictKeys.KNOWN) {
-                queueEngine.removeUpcoming(cur.id)
-            }
-        }
-
-        val msg = when (status) {
-            MasteryStatus.KNOWN -> "已标记为认识 ✓"
-            MasteryStatus.UNKNOWN -> "已标记为不熟悉 ✗"
-            MasteryStatus.NEW -> "已重置为未学"
-        }
-        if (cur != null && cur.wordLower == updated.wordLower) {
-            _snapshot.update {
-                it.copy(
-                    currentProgress = updated,
-                    canUndoMark = lastUndo != null,
+        if (cur != null && cur.wordLower == key) {
+            val msg = if (isFav) "已加入生词本 ★" else "已移出生词本"
+            @Suppress("DEPRECATION")
+            _snapshot.update { prev ->
+                val updatedBridgeProgress = prev.currentProgress?.copy(isFavorite = isFav)
+                    ?: WordProgress(wordLower = key, isFavorite = isFav)
+                prev.copy(
+                    isCurrentFavorite = isFav,
+                    currentProgress = updatedBridgeProgress,
                     toastMessage = msg,
                 )
             }
         }
-        return msg
+        widgetSyncBridge.requestSync(urgent = true)
+        isFav
     }
 
-    override suspend fun toggleFavorite(wordLower: String): Boolean = mutex.withLock {
-        ensureInitLocked()
-        val updated = repository.toggleFavorite(wordLower)
-        val cur = _snapshot.value.currentWord
-        if (cur != null && cur.wordLower == updated.wordLower) {
-            if (!updated.isFavorite && _settings.value.dictKey == VirtualDictKeys.FAVORITES) {
-                queueEngine.removeUpcoming(cur.id)
-            }
-            val msg = if (updated.isFavorite) "已加入收藏 ★" else "已取消收藏"
-            _snapshot.update { it.copy(currentProgress = updated, toastMessage = msg) }
+    override suspend fun addStudySeconds(deltaSeconds: Int) {
+        if (deltaSeconds <= 0) return
+        mutex.withLock {
+            repository.addStudySeconds(deltaSeconds)
         }
-        widgetSyncBridge.requestSync(urgent = true)
-        updated.isFavorite
     }
 
     override suspend fun jumpToWord(word: WordEntry) = mutex.withLock {
         ensureInitLocked()
         val cfg = _settings.value
-        if (word.dictKey.isNotBlank() && word.dictKey != cfg.dictKey && !VirtualDictKeys.isVirtual(cfg.dictKey)) {
-            val updated = settingsRepository.update { it.copy(dictKey = word.dictKey) }
+        @Suppress("DEPRECATION")
+        val dictChanged = word.dictKey.isNotBlank() &&
+            word.dictKey != cfg.dictKey &&
+            !VirtualDictKeys.isVirtual(cfg.dictKey)
+        if (dictChanged) {
+            clearSessionHistoryLocked()
+            settingsRepository.saveLastWordId(-1L)
+            lastPersistedWordId = -1L
+            val updated = settingsRepository.update { it.copy(dictKey = word.dictKey, lastWordId = -1L) }
             _settings.value = updated
-            reloadQueueLocked(updated, restoreLastWord = false, publish = false)
+            reloadQueueLocked(updated, restoreLastWord = false, allowAutoFallback = true, publish = false)
+        } else {
+            val curId = currentDisplayWordIdLocked()
+            if (curId != null && curId != word.id) {
+                pushHistory(recentBackStack, curId)
+            }
+            forwardRedoStack.clear()
+            activeOverrideWordId = null
         }
         queueEngine.focusWord(word.id)
         val activeCfg = _settings.value
@@ -341,9 +383,10 @@ class DefaultWordPlaybackCoordinator(
 
     override suspend fun resetAllProgress() = mutex.withLock {
         ensureInitLocked()
-        lastUndo = null
+        clearSessionHistoryLocked()
         repository.resetAllLearningData()
         val cfg = _settings.value
+        @Suppress("DEPRECATION")
         val nextCfg = if (VirtualDictKeys.isVirtual(cfg.dictKey)) {
             settingsRepository.update { it.copy(dictKey = "CET4", lastWordId = -1L) }
         } else {
@@ -352,16 +395,16 @@ class DefaultWordPlaybackCoordinator(
         _settings.value = nextCfg
         settingsRepository.saveLastWordId(-1L)
         lastPersistedWordId = -1L
-        reloadQueueLocked(nextCfg, restoreLastWord = false)
+        reloadQueueLocked(nextCfg, restoreLastWord = false, allowAutoFallback = true, publish = true)
         widgetSyncBridge.requestSync(urgent = true)
     }
 
     override suspend fun refreshAfterExternalDataChange() = mutex.withLock {
-        lastUndo = null
+        clearSessionHistoryLocked()
         val cfg = settingsRepository.getCurrent()
         _settings.value = cfg
         lastPersistedWordId = settingsRepository.getLastWordId()
-        reloadQueueLocked(cfg, restoreLastWord = true)
+        reloadQueueLocked(cfg, restoreLastWord = true, allowAutoFallback = true, publish = true)
         initialized = true
         widgetSyncBridge.requestSync(urgent = true)
     }
@@ -371,7 +414,7 @@ class DefaultWordPlaybackCoordinator(
             val loaded = settingsRepository.getCurrent()
             _settings.value = loaded
             lastPersistedWordId = settingsRepository.getLastWordId()
-            reloadQueueLocked(loaded, restoreLastWord = true)
+            reloadQueueLocked(loaded, restoreLastWord = true, allowAutoFallback = true, publish = true)
             initialized = true
         }
     }
@@ -379,34 +422,48 @@ class DefaultWordPlaybackCoordinator(
     private suspend fun reloadQueueLocked(
         cfg: DisplaySettings,
         restoreLastWord: Boolean,
-        publish: Boolean = true,
+        allowAutoFallback: Boolean,
+        publish: Boolean,
     ) {
         val pool = repository.loadDictPool(cfg.dictKey)
         currentDictName = pool.dictName
-        if (pool.dictKey != cfg.dictKey) {
-            _settings.value = cfg.copy(dictKey = pool.dictKey)
+
+        val unlearnedIds = filterPoolIds(pool, learned = false)
+        val learnedIds = filterPoolIds(pool, learned = true)
+
+        val effectiveMode = if (allowAutoFallback) {
+            when {
+                cfg.sessionMode == StudySessionMode.REVIEW && learnedIds.isEmpty() && unlearnedIds.isNotEmpty() ->
+                    StudySessionMode.LEARN
+                cfg.sessionMode == StudySessionMode.LEARN && unlearnedIds.isEmpty() && learnedIds.isNotEmpty() ->
+                    StudySessionMode.REVIEW
+                else -> cfg.sessionMode
+            }
+        } else {
+            cfg.sessionMode
         }
-        val effectiveSkipKnown = cfg.skipKnown &&
-            pool.dictKey != VirtualDictKeys.KNOWN &&
-            pool.dictKey != VirtualDictKeys.DUE_REVIEW
-        queueEngine.rebuild(
-            orderedIds = pool.orderedIds,
-            progressById = pool.progressById,
-            order = cfg.playOrder,
-            skipKnown = effectiveSkipKnown,
-            boostUnknown = cfg.boostUnknown,
-        )
-        val restoreTarget = if (lastPersistedWordId > 0L) lastPersistedWordId else cfg.lastWordId
+
+        val effectiveCfg = if (pool.dictKey != cfg.dictKey || effectiveMode != cfg.sessionMode) {
+            settingsRepository.update {
+                it.copy(dictKey = pool.dictKey, sessionMode = effectiveMode)
+            }
+        } else {
+            cfg
+        }
+        _settings.value = effectiveCfg
+
+        val targetIds = when (effectiveCfg.sessionMode) {
+            StudySessionMode.LEARN -> unlearnedIds
+            StudySessionMode.REVIEW -> learnedIds
+        }
+        queueEngine.rebuild(targetIds, effectiveCfg.playOrder)
+
+        val restoreTarget = if (lastPersistedWordId > 0L) lastPersistedWordId else effectiveCfg.lastWordId
         if (restoreLastWord && restoreTarget > 0L) {
             queueEngine.seekTo(restoreTarget)
         }
         if (publish) {
-            val toast = if (queueEngine.fellBackBecauseAllKnown) {
-                "本词库已全部掌握，开启新一轮复习"
-            } else {
-                null
-            }
-            publishCurrentLocked(cfg.copy(dictKey = pool.dictKey), toast = toast, clearPreviousToast = true)
+            publishCurrentLocked(effectiveCfg, toast = null, clearPreviousToast = true)
         }
     }
 
@@ -415,32 +472,103 @@ class DefaultWordPlaybackCoordinator(
         toast: String?,
         clearPreviousToast: Boolean = false,
     ): WordEntry? {
-        val currentId = queueEngine.currentId()
+        val currentId = currentDisplayWordIdLocked()
         val word = currentId?.let { repository.getWordById(it) }
-        val progress = word?.let { repository.getProgress(it.wordLower) }
-        val todayShown = repository.getTodayShown()
+        val isFav = word?.let { repository.isWordInDefaultVocab(it.wordLower) } ?: false
+        @Suppress("DEPRECATION")
+        val progress = word?.let { w ->
+            repository.getProgress(w.wordLower)?.let {
+                if (it.isFavorite != isFav) it.copy(isFavorite = isFav) else it
+            } ?: if (isFav) WordProgress(wordLower = w.wordLower, isFavorite = true) else null
+        }
+        val bookProgress = repository.getActiveBookProgress(cfg.dictKey)
+        val todayStat = repository.getTodayDailyStat()
         val (pos, total) = queueEngine.position()
 
         _snapshot.update { prev ->
+            @Suppress("DEPRECATION")
             prev.copy(
                 currentWord = word,
-                currentProgress = progress,
+                isCurrentFavorite = isFav,
                 dictKey = cfg.dictKey,
                 dictName = currentDictName,
+                sessionMode = cfg.sessionMode,
                 queueIndex = pos,
                 queueTotal = total,
-                todayShown = todayShown,
-                dailyGoal = cfg.dailyGoal,
-                canUndoMark = lastUndo != null,
+                activeBookLearnedCount = bookProgress.learnedCount,
+                activeBookUnlearnedCount = bookProgress.unlearnedCount,
+                activeBookTotalCount = bookProgress.totalCount,
+                todayLearned = todayStat?.learnedCount ?: 0,
+                todayReviewed = todayStat?.reviewedCount ?: 0,
                 toastMessage = if (clearPreviousToast) toast else (toast ?: prev.toastMessage),
+                currentProgress = progress,
+                todayShown = todayStat?.shownCount ?: 0,
+                dailyGoal = cfg.dailyGoal,
+                canUndoMark = false,
             )
         }
         return word
+    }
+
+    private suspend fun handleLearnQueueExhaustedLocked(cfg: DisplaySettings): Pair<DisplaySettings, String?> {
+        val pool = repository.loadDictPool(cfg.dictKey)
+        currentDictName = pool.dictName
+        val unlearnedIds = filterPoolIds(pool, learned = false)
+        val learnedIds = filterPoolIds(pool, learned = true)
+        if (unlearnedIds.isNotEmpty()) {
+            queueEngine.rebuild(unlearnedIds, cfg.playOrder)
+            return cfg to null
+        }
+        if (learnedIds.isNotEmpty()) {
+            val nextCfg = settingsRepository.update {
+                it.copy(dictKey = pool.dictKey, sessionMode = StudySessionMode.REVIEW)
+            }
+            _settings.value = nextCfg
+            queueEngine.rebuild(learnedIds, nextCfg.playOrder)
+            forwardRedoStack.clear()
+            activeOverrideWordId = null
+            if (recentBackStack.lastOrNull() == queueEngine.currentId()) {
+                recentBackStack.removeLast()
+            }
+            return nextCfg to "本词书已学完，切换回顾"
+        }
+        return cfg to null
+    }
+
+    private fun currentDisplayWordIdLocked(): Long? = activeOverrideWordId ?: queueEngine.currentId()
+
+    private fun clearSessionHistoryLocked() {
+        recentBackStack.clear()
+        forwardRedoStack.clear()
+        activeOverrideWordId = null
+    }
+
+    private fun pushHistory(stack: ArrayDeque<Long>, wordId: Long) {
+        if (stack.lastOrNull() == wordId) return
+        if (stack.size >= MAX_HISTORY_SIZE) {
+            stack.removeFirst()
+        }
+        stack.addLast(wordId)
+    }
+
+    private fun filterPoolIds(pool: DictPool, learned: Boolean): LongArray {
+        val filtered = ArrayList<Long>(pool.orderedIds.size)
+        for (id in pool.orderedIds) {
+            val isWordLearned = pool.progressById[id]?.isLearned == true
+            if (isWordLearned == learned) {
+                filtered.add(id)
+            }
+        }
+        return filtered.toLongArray()
     }
 
     private suspend fun persistLastWordIdLocked(wordId: Long) {
         if (lastPersistedWordId == wordId) return
         lastPersistedWordId = wordId
         settingsRepository.saveLastWordId(wordId)
+    }
+
+    private companion object {
+        const val MAX_HISTORY_SIZE = 50
     }
 }

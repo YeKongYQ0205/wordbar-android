@@ -111,7 +111,7 @@ class OverlayWordService : Service() {
             }
             ACTION_NEXT_WORD -> {
                 serviceScope.launch {
-                    coordinator.nextWord(countAsShown = true, allowAutoSpeak = overlayVisibleState.value, syncWidgetImmediately = true)
+                    coordinator.nextWord(recordStudyProgress = true, allowAutoSpeak = overlayVisibleState.value, syncWidgetImmediately = true)
                 }
                 return START_NOT_STICKY
             }
@@ -215,7 +215,7 @@ class OverlayWordService : Service() {
                 onAutoAdvanceNext = {
                     serviceScope.launch {
                         coordinator.nextWord(
-                            countAsShown = true,
+                            recordStudyProgress = true,
                             allowAutoSpeak = isRenderingActive,
                             syncWidgetImmediately = false,
                         )
@@ -223,7 +223,7 @@ class OverlayWordService : Service() {
                 },
                 onSwipeNext = {
                     serviceScope.launch {
-                        coordinator.nextWord(countAsShown = true, allowAutoSpeak = true, syncWidgetImmediately = true)
+                        coordinator.nextWord(recordStudyProgress = true, allowAutoSpeak = true, syncWidgetImmediately = true)
                     }
                 },
                 onSwipePrev = { serviceScope.launch { coordinator.prevWord() } },
@@ -253,7 +253,7 @@ class OverlayWordService : Service() {
                 onTogglePause = { coordinator.togglePaused() },
                 onNext = {
                     serviceScope.launch {
-                        coordinator.nextWord(countAsShown = true, allowAutoSpeak = true, syncWidgetImmediately = true)
+                        coordinator.nextWord(recordStudyProgress = true, allowAutoSpeak = true, syncWidgetImmediately = true)
                     }
                 },
                 onSpeak = { accent -> coordinator.speakCurrent(accentOverride = accent) },

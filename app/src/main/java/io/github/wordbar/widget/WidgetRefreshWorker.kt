@@ -26,7 +26,7 @@ class WidgetRefreshWorker(
         // never trigger auto-speak from a background WorkManager tick.
         if (!coordinator.snapshot.value.isOverlayRunning) {
             coordinator.nextWord(
-                countAsShown = false,
+                recordStudyProgress = false,
                 allowAutoSpeak = false,
                 syncWidgetImmediately = true,
             )

@@ -29,7 +29,7 @@ class PrevWordAction : ActionCallback {
 
 class NextWordAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        withCoordinator(context) { it.nextWord(countAsShown = true, allowAutoSpeak = true, syncWidgetImmediately = true) }
+        withCoordinator(context) { it.nextWord(recordStudyProgress = true, allowAutoSpeak = true, syncWidgetImmediately = true) }
     }
 }
 

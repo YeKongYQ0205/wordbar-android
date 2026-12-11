@@ -1,8 +1,6 @@
 package io.github.wordbar.engine
 
-import io.github.wordbar.model.MasteryStatus
 import io.github.wordbar.model.PlayOrder
-import io.github.wordbar.model.WordProgress
 import kotlin.random.Random
 
 class StudyQueueEngine(
@@ -10,11 +8,6 @@ class StudyQueueEngine(
 ) {
     private val queue = ArrayList<Long>()
     private var idx = 0
-    private var fellBackFlag = false
-
-    @Deprecated("v1 bridge — remove in Task 2.2")
-    val fellBackBecauseAllKnown: Boolean
-        get() = fellBackFlag
 
     fun rebuild(
         orderedIds: LongArray,
@@ -22,7 +15,6 @@ class StudyQueueEngine(
     ) {
         queue.clear()
         idx = 0
-        fellBackFlag = false
 
         if (orderedIds.isEmpty()) return
 
@@ -39,40 +31,6 @@ class StudyQueueEngine(
                 queue[j] = tmp
             }
         }
-    }
-
-    @Deprecated("v1 bridge — remove in Task 2.2")
-    @Suppress("DEPRECATION", "UNUSED_PARAMETER")
-    fun rebuild(
-        orderedIds: LongArray,
-        progressById: Map<Long, WordProgress>,
-        order: PlayOrder,
-        skipKnown: Boolean,
-        boostUnknown: Boolean,
-    ) {
-        if (orderedIds.isEmpty()) {
-            rebuild(orderedIds, order)
-            return
-        }
-        var fallback = false
-        val effectiveIds = if (skipKnown) {
-            val filtered = ArrayList<Long>(orderedIds.size)
-            for (id in orderedIds) {
-                if (progressById[id]?.mastery != MasteryStatus.KNOWN) {
-                    filtered.add(id)
-                }
-            }
-            if (filtered.isEmpty()) {
-                fallback = true
-                orderedIds
-            } else {
-                filtered.toLongArray()
-            }
-        } else {
-            orderedIds
-        }
-        rebuild(effectiveIds, order)
-        fellBackFlag = fallback
     }
 
     fun currentId(): Long? {
@@ -146,24 +104,6 @@ class StudyQueueEngine(
         idx = if (wrapped) 0 else nextIdx.coerceAtLeast(0)
         return wrapped
     }
-
-    @Deprecated("v1 bridge — remove in Task 2.2")
-    fun removeUpcoming(wordId: Long): Int {
-        var removed = 0
-        var i = queue.lastIndex
-        while (i > idx) {
-            if (queue[i] == wordId) {
-                queue.removeAt(i)
-                removed++
-            }
-            i--
-        }
-        return removed
-    }
-
-    @Deprecated("v1 bridge — remove in Task 2.2")
-    @Suppress("UNUSED_PARAMETER")
-    fun enqueueSoon(wordId: Long, offsetRange: IntRange = 3..8) = Unit
 
     fun position(): Pair<Int, Int> {
         if (queue.isEmpty()) return Pair(0, 0)

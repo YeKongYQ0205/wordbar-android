@@ -165,6 +165,9 @@ interface WordRepository {
     suspend fun getStatsSummary(rangeDays: Int = 7, today: LocalDate = LocalDate.now()): StatsSummary
     fun observeStatsSummary(rangeDays: Int = 7): Flow<StatsSummary>
     suspend fun getAllDailyStats(): List<DailyStat>
+    suspend fun getTodayDailyStat(
+        dateKey: String = StatsCalculator.formatDate(LocalDate.now()),
+    ): DailyStat? = getAllDailyStats().firstOrNull { it.dateKey == dateKey }
     suspend fun restoreLearningData(
         progress: List<WordProgress>,
         dailyStats: List<DailyStat>,
@@ -972,6 +975,10 @@ class RoomWordRepository(
 
     override suspend fun getAllDailyStats(): List<DailyStat> {
         return userDao.getAllDailyStats().map { it.toModel() }
+    }
+
+    override suspend fun getTodayDailyStat(dateKey: String): DailyStat? {
+        return userDao.getDailyStat(dateKey)?.toModel()
     }
 
     override suspend fun restoreLearningData(
