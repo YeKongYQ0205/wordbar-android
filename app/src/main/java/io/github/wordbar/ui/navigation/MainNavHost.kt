@@ -58,7 +58,9 @@ import io.github.wordbar.di.AppContainer
 import io.github.wordbar.model.WordbookIds
 import io.github.wordbar.ui.components.BounceSurface
 import io.github.wordbar.ui.components.bounceClickable
+import io.github.wordbar.ui.detail.WordDetailScreen
 import io.github.wordbar.ui.home.HomeScreen
+import io.github.wordbar.ui.search.SearchScreen
 import io.github.wordbar.ui.settings.SettingsScreen
 import io.github.wordbar.ui.stats.StatsScreen
 import java.net.URLDecoder
@@ -129,6 +131,7 @@ fun MainNavHost(
     initialTab: MainTab = MainTab.HOME,
     pendingNavTarget: PendingNavTarget? = null,
     onNavigationHandled: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER")
     onPinWidgetClick: (() -> Unit)? = null,
 ) {
     val navController = rememberNavController()
@@ -189,16 +192,18 @@ fun MainNavHost(
                     selectedTab = selectedTab,
                     onSelectTab = { selectedTab = it },
                     onNavigateRoute = ::navigateSingleTop,
-                    onPinWidgetClick = onPinWidgetClick,
                 )
             }
         }
 
         composable(AppRoutes.SEARCH) {
             OpaqueRouteSurface {
-                StubSubPageScreen(
-                    title = "搜索",
+                SearchScreen(
+                    container = container,
                     onBack = { navController.popBackStack() },
+                    onNavigateToWordDetail = { wordLower ->
+                        navigateSingleTop(AppRoutes.wordDetail(wordLower))
+                    },
                 )
             }
         }
@@ -218,14 +223,19 @@ fun MainNavHost(
 
         composable(
             route = AppRoutes.WORD_DETAIL,
-            arguments = listOf(navArgument(AppRoutes.WORD_DETAIL_ARG) { type = NavType.StringType }),
+            arguments = listOf(
+                navArgument(AppRoutes.WORD_DETAIL_ARG) {
+                    type = NavType.StringType
+                    nullable = true
+                },
+            ),
         ) { backStackEntry ->
-            val wordLower = backStackEntry.arguments
-                ?.getString(AppRoutes.WORD_DETAIL_ARG)
-                .orEmpty()
+            val wordLower = backStackEntry.arguments?.getString(AppRoutes.WORD_DETAIL_ARG)
+                ?: if (backStackEntry.arguments?.containsKey(AppRoutes.WORD_DETAIL_ARG) == true) "null" else ""
             OpaqueRouteSurface {
-                StubSubPageScreen(
-                    title = wordLower.ifBlank { "单词详情" },
+                WordDetailScreen(
+                    wordLower = wordLower,
+                    container = container,
                     onBack = { navController.popBackStack() },
                 )
             }
@@ -334,7 +344,6 @@ private fun MainTabsScreen(
     selectedTab: MainTab,
     onSelectTab: (MainTab) -> Unit,
     onNavigateRoute: (String) -> Unit,
-    onPinWidgetClick: (() -> Unit)?,
 ) {
     val stateHolder = rememberSaveableStateHolder()
 
@@ -351,14 +360,11 @@ private fun MainTabsScreen(
         ) {
             stateHolder.SaveableStateProvider(selectedTab) {
                 when (selectedTab) {
-                    MainTab.HOME -> Box(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-                        HomeScreen(
-                            container = container,
-                            onNavigateToDicts = { onSelectTab(MainTab.LIBRARY) },
-                            onNavigateToSettings = { onNavigateRoute(AppRoutes.SETTINGS) },
-                            onPinWidgetClick = onPinWidgetClick,
-                        )
-                    }
+                    MainTab.HOME -> HomeScreen(
+                        container = container,
+                        onNavigateToSearch = { onNavigateRoute(AppRoutes.SEARCH) },
+                        onNavigateToSettings = { onNavigateRoute(AppRoutes.SETTINGS) },
+                    )
                     MainTab.LIBRARY -> LibraryStubTab(
                         onNavigateRoute = onNavigateRoute,
                     )
