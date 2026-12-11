@@ -16,6 +16,7 @@ import kotlin.math.roundToInt
 
 enum class OverlayDisplayMode {
     BAR,
+    QUICK_MENU,
     EXPANDED,
     EDGE_DOCKED,
 }
@@ -37,7 +38,7 @@ class OverlayWindowController(
 ) {
     private val appContext = context.applicationContext
     private val windowManager = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private val density = appContext.resources.displayMetrics.density
+    private val density: Float get() = appContext.resources.displayMetrics.density
 
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var rootContainer: OutsideTouchContainer? = null
@@ -56,11 +57,12 @@ class OverlayWindowController(
         private set
 
     private var savedBarX: Int = 0
-    private var savedBarY: Int = (48 * density).roundToInt()
+    private var savedBarY: Int = (48 * appContext.resources.displayMetrics.density).roundToInt()
     private var currentWidthFraction: Float = 0.86f
     private var lastAppliedBarYBeforeExpand: Int = savedBarY
     private var lastMeasuredBarHeight: Int = dpToPx(46)
     private var lastAppliedMeasuredHeight: Int = 0
+    private var lastUnclampedDragTargetX: Int = 0
 
     fun attach(
         initialXFraction: Float,
@@ -86,12 +88,13 @@ class OverlayWindowController(
         )
         savedBarX = clampedX
         savedBarY = clampedY
+        lastUnclampedDragTargetX = clampedX
         currentMode = OverlayDisplayMode.BAR
         expandUpward = false
 
         val owner = OverlayLifecycleOwner()
         val container = OutsideTouchContainer(appContext) {
-            if (currentMode == OverlayDisplayMode.EXPANDED) {
+            if (currentMode == OverlayDisplayMode.EXPANDED || currentMode == OverlayDisplayMode.QUICK_MENU) {
                 onOutsideTouchWhenExpanded()
             }
         }
@@ -113,7 +116,7 @@ class OverlayWindowController(
             if (currentMode == OverlayDisplayMode.BAR) {
                 lastMeasuredBarHeight = measuredHeight
             }
-            if (currentMode == OverlayDisplayMode.EXPANDED) {
+            if (currentMode == OverlayDisplayMode.EXPANDED || currentMode == OverlayDisplayMode.QUICK_MENU) {
                 repositionForMeasuredExpandedHeight(measuredHeight)
             }
         }
@@ -198,11 +201,12 @@ class OverlayWindowController(
         val safe = computeSafeArea()
         val barWidth = computeBarWidthPx(safe, currentWidthFraction)
         val barHeight = lastMeasuredBarHeight
-        val cardEstimate = dpToPx(320)
+        val cardEstimate = dpToPx(330)
+        val quickMenuEstimate = dpToPx(72)
 
         when (mode) {
             OverlayDisplayMode.BAR -> {
-                val targetY = if (currentMode == OverlayDisplayMode.EXPANDED) {
+                val targetY = if (currentMode == OverlayDisplayMode.EXPANDED || currentMode == OverlayDisplayMode.QUICK_MENU) {
                     lastAppliedBarYBeforeExpand
                 } else {
                     savedBarY
@@ -225,6 +229,38 @@ class OverlayWindowController(
                 params.x = cx
                 params.y = cy
                 params.flags = baseFlags(watchOutside = false)
+            }
+
+            OverlayDisplayMode.QUICK_MENU -> {
+                if (currentMode == OverlayDisplayMode.BAR) {
+                    lastAppliedBarYBeforeExpand = savedBarY
+                }
+                expandUpward = OverlayGeometry.shouldExpandUpward(
+                    barTopY = savedBarY,
+                    barHeight = barHeight,
+                    estimatedCardHeight = quickMenuEstimate,
+                    safeBottom = safe.bottom,
+                )
+                val targetY = if (expandUpward) {
+                    (savedBarY - quickMenuEstimate).coerceAtLeast(safe.top)
+                } else {
+                    savedBarY
+                }
+                val (cx, cy) = OverlayGeometry.clampBounds(
+                    x = savedBarX,
+                    y = targetY,
+                    windowWidth = barWidth,
+                    windowHeight = barHeight + quickMenuEstimate,
+                    safeLeft = safe.left,
+                    safeTop = safe.top,
+                    safeRight = safe.right,
+                    safeBottom = safe.bottom,
+                )
+                lastAppliedMeasuredHeight = 0
+                params.width = barWidth
+                params.x = cx
+                params.y = cy
+                params.flags = baseFlags(watchOutside = true)
             }
 
             OverlayDisplayMode.EXPANDED -> {
@@ -323,6 +359,7 @@ class OverlayWindowController(
         if (!isAttached) return
         val params = layoutParams ?: return
         val safe = computeSafeArea()
+        lastUnclampedDragTargetX = targetX
         if (currentMode == OverlayDisplayMode.EDGE_DOCKED) {
             val pillHeight = dpToPx(48)
             val (_, ny) = OverlayGeometry.clampBounds(
@@ -343,7 +380,7 @@ class OverlayWindowController(
             return
         }
 
-        val currentHeight = if (currentMode == OverlayDisplayMode.EXPANDED && lastAppliedMeasuredHeight > 0) {
+        val currentHeight = if ((currentMode == OverlayDisplayMode.EXPANDED || currentMode == OverlayDisplayMode.QUICK_MENU) && lastAppliedMeasuredHeight > 0) {
             lastAppliedMeasuredHeight
         } else {
             lastMeasuredBarHeight
@@ -374,12 +411,15 @@ class OverlayWindowController(
         if (currentMode == OverlayDisplayMode.EDGE_DOCKED) {
             return Triple(currentXFraction(safe), savedBarY, dockSide)
         }
-        val edgeThreshold = dpToPx(18)
-        val detected = OverlayGeometry.detectEdgeDock(
-            windowX = params.x - safe.left,
+        val rawX = rootContainer?.lastRawX ?: (params.x + params.width / 2f)
+        val detected = OverlayGeometry.detectEdgeDockByPointer(
+            rawPointerX = rawX,
+            rawTargetX = lastUnclampedDragTargetX,
+            safeLeft = safe.left,
+            safeRight = safe.right,
             windowWidth = params.width,
-            screenWidth = safe.safeWidth,
-            edgeThresholdPx = edgeThreshold,
+            pointerEdgeThresholdPx = dpToPx(20),
+            overshootThresholdPx = dpToPx(36),
         )
         if (detected != null) {
             val barWidth = computeBarWidthPx(safe, currentWidthFraction)

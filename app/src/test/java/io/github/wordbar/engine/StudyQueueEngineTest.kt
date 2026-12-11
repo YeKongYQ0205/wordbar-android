@@ -119,4 +119,46 @@ class StudyQueueEngineTest {
         assertEquals(Pair(2, 3), engine.position())
         assertFalse(engine.seekTo(999L))
     }
+
+    @Test
+    fun sequentialModeInterleavesBoostedUnknownWordsInsteadOfAppendingAllAtEnd() {
+        val ids = LongArray(30) { (it + 1).toLong() }
+        val progress = mapOf(
+            2L to WordProgress("w2", mastery = MasteryStatus.UNKNOWN, unknownStreak = 2),
+        )
+        val engine = StudyQueueEngine(Random(1))
+        engine.rebuild(ids, progress, PlayOrder.SEQ, skipKnown = false, boostUnknown = true)
+
+        val visited = mutableListOf(engine.currentId()!!)
+        repeat(14) {
+            visited.add(engine.nextId().first!!)
+        }
+        val occurrencesInFirst15 = visited.count { it == 2L }
+        assertTrue(
+            "Boosted unknown word 2L should reappear within first 15 items in SEQ mode, got $visited",
+            occurrencesInFirst15 >= 2,
+        )
+    }
+
+    @Test
+    fun singleItemQueueDoesNotTriggerEndlessWrapReloads() {
+        val engine = StudyQueueEngine(Random(1))
+        engine.rebuild(longArrayOf(42L), emptyMap(), PlayOrder.SEQ, skipKnown = false, boostUnknown = false)
+        val (id, wrapped) = engine.nextId()
+        assertEquals(42L, id)
+        assertFalse(wrapped)
+    }
+
+    @Test
+    fun removeAllAndAdvanceRemovesAllDuplicatesAndAdvancesCleanly() {
+        val engine = StudyQueueEngine(Random(1))
+        engine.rebuild(longArrayOf(1L, 2L, 3L), emptyMap(), PlayOrder.SEQ, skipKnown = false, boostUnknown = false)
+        engine.enqueueSoon(1L, offsetRange = 2..2)
+        assertEquals(4, engine.size())
+
+        val wrapped = engine.removeAllAndAdvance(1L)
+        assertFalse(wrapped)
+        assertEquals(2L, engine.currentId())
+        assertEquals(2, engine.size())
+    }
 }

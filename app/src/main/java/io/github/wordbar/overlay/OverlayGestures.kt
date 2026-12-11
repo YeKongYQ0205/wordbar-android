@@ -24,7 +24,9 @@ object OverlayGeometry {
         elapsedMs: Long,
         touchSlopPx: Float,
         startedOnHandle: Boolean,
+        lockPosition: Boolean = false,
     ): Boolean {
+        if (lockPosition) return false
         val dist = hypot(dxPx.toDouble(), dyPx.toDouble()).toFloat()
         if (dist <= touchSlopPx) return false
         if (startedOnHandle) return true
@@ -59,6 +61,30 @@ object OverlayGeometry {
         if (windowX <= edgeThresholdPx) return DockSide.LEFT
         val rightGap = screenWidth - (windowX + windowWidth)
         if (rightGap <= edgeThresholdPx) return DockSide.RIGHT
+        return null
+    }
+
+    /**
+     * Pointer- and overshoot-aware edge dock detection.
+     * Avoids accidental docking when a wide floating bar (e.g., 90%-98% width) is dragged vertically.
+     */
+    fun detectEdgeDockByPointer(
+        rawPointerX: Float,
+        rawTargetX: Int,
+        safeLeft: Int,
+        safeRight: Int,
+        windowWidth: Int,
+        pointerEdgeThresholdPx: Int,
+        overshootThresholdPx: Int,
+    ): DockSide? {
+        val safeWidth = safeRight - safeLeft
+        if (safeWidth <= 0) return null
+        if (rawPointerX <= safeLeft + pointerEdgeThresholdPx || rawTargetX <= safeLeft - overshootThresholdPx) {
+            return DockSide.LEFT
+        }
+        if (rawPointerX >= safeRight - pointerEdgeThresholdPx || (rawTargetX + windowWidth) >= safeRight + overshootThresholdPx) {
+            return DockSide.RIGHT
+        }
         return null
     }
 

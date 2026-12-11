@@ -1,6 +1,7 @@
 package io.github.wordbar.engine
 
 import io.github.wordbar.data.DictPool
+import io.github.wordbar.data.RestoreMode
 import io.github.wordbar.data.WordRepository
 import io.github.wordbar.data.prefs.SettingsRepository
 import io.github.wordbar.model.Accent
@@ -147,6 +148,62 @@ class WordPlaybackCoordinatorTest {
         )
     }
 
+    @Test
+    fun nextWordUsesLightweightTodayShownInsteadOfFullStatsSummary() = runTest {
+        val fixture = createFixture()
+        fixture.coordinator.ensureInitialized()
+        fixture.repo.fullStatsCalls = 0
+        fixture.coordinator.nextWord(countAsShown = true)
+        assertEquals("nextWord must use O(1) getTodayShown instead of full getStatsSummary", 0, fixture.repo.fullStatsCalls)
+    }
+
+    @Test
+    fun nextWordWithAllowAutoSpeakFalseNeverSpeaksEvenWhenAutoSpeakEnabled() = runTest {
+        val fixture = createFixture(
+            initialSettings = DisplaySettings(
+                dictKey = "CET4",
+                playOrder = PlayOrder.SEQ,
+                autoSpeak = true,
+                hidePron = false,
+            ),
+        )
+        fixture.coordinator.ensureInitialized()
+        fixture.coordinator.nextWord(countAsShown = false, allowAutoSpeak = false)
+        assertEquals("beta", fixture.coordinator.snapshot.value.currentWord?.word)
+        assertTrue("Background refresh must never speak out loud", fixture.speech.spokenWords.isEmpty())
+    }
+
+    @Test
+    fun markMasteryAndNextRemovesKnownFromQueueAndSupportsUndo() = runTest {
+        val fixture = createFixture(
+            initialSettings = DisplaySettings(dictKey = "CET4", playOrder = PlayOrder.SEQ, skipKnown = true),
+        )
+        fixture.coordinator.ensureInitialized()
+        assertEquals("alpha", fixture.coordinator.snapshot.value.currentWord?.word)
+        assertEquals(3, fixture.coordinator.snapshot.value.queueTotal)
+
+        fixture.coordinator.markMasteryAndNext("alpha", MasteryStatus.KNOWN)
+        assertEquals("beta", fixture.coordinator.snapshot.value.currentWord?.word)
+        assertEquals(2, fixture.coordinator.snapshot.value.queueTotal)
+        assertTrue(fixture.coordinator.snapshot.value.canUndoMark)
+
+        val undone = fixture.coordinator.undoLastMark()
+        assertTrue(undone)
+        assertEquals("alpha", fixture.coordinator.snapshot.value.currentWord?.word)
+        assertEquals(null, fixture.repo.getProgress("alpha"))
+        assertFalse(fixture.coordinator.snapshot.value.canUndoMark)
+    }
+
+    @Test
+    fun persistLastWordIdDoesNotTriggerFullSettingsUpdate() = runTest {
+        val fixture = createFixture()
+        fixture.coordinator.ensureInitialized()
+        fixture.settings.updateCalls = 0
+        fixture.coordinator.nextWord(countAsShown = true)
+        assertEquals(0, fixture.settings.updateCalls)
+        assertEquals(2L, fixture.settings.savedCursorId)
+    }
+
     private data class Fixture(
         val repo: FakeWordRepository,
         val settings: FakeSettingsRepository,
@@ -180,9 +237,16 @@ class WordPlaybackCoordinatorTest {
 
     private class FakeSettingsRepository(initial: DisplaySettings) : SettingsRepository {
         private val state = MutableStateFlow(initial.clamped())
+        var updateCalls = 0
+        var savedCursorId = initial.lastWordId
         override val settings: Flow<DisplaySettings> = state
         override suspend fun getCurrent(): DisplaySettings = state.value
+        override suspend fun getLastWordId(): Long = savedCursorId
+        override suspend fun saveLastWordId(wordId: Long) {
+            savedCursorId = wordId
+        }
         override suspend fun update(transform: (DisplaySettings) -> DisplaySettings): DisplaySettings {
+            updateCalls++
             val next = transform(state.value).clamped()
             state.value = next
             return next
@@ -194,7 +258,7 @@ class WordPlaybackCoordinatorTest {
     ) : SpeechEngine {
         val spokenWords = mutableListOf<String>()
         override val availability: StateFlow<TtsAvailability> = MutableStateFlow(initialAvailability)
-        override fun speak(text: String, accent: Accent, duckAudio: Boolean) {
+        override fun speak(text: String, accent: Accent, duckAudio: Boolean, speechRate: Float) {
             if (availability.value == TtsAvailability.READY) {
                 spokenWords.add(text)
             }
@@ -205,10 +269,15 @@ class WordPlaybackCoordinatorTest {
 
     private class FakeWidgetSync : WidgetSyncBridge {
         var syncCount = 0
-        override fun requestSync() { syncCount++ }
+        var urgentCount = 0
+        override fun requestSync(urgent: Boolean) {
+            syncCount++
+            if (urgent) urgentCount++
+        }
     }
 
     private class FakeWordRepository(private val words: List<WordEntry>) : WordRepository {
+        var fullStatsCalls = 0
         private val progressMap = MutableStateFlow<Map<String, WordProgress>>(emptyMap())
         private val dailyMap = MutableStateFlow<Map<String, DailyStat>>(emptyMap())
 
@@ -249,14 +318,29 @@ class WordPlaybackCoordinatorTest {
             dailyMap.value = dailyMap.value + (dateKey to cur.copy(shownCount = cur.shownCount + delta))
         }
 
-        override suspend fun getStatsSummary(rangeDays: Int, today: LocalDate): StatsSummary =
-            StatsCalculator.buildSummary(dailyMap.value.values.toList(), progressMap.value.values.toList(), today, rangeDays)
+        override suspend fun getStatsSummary(rangeDays: Int, today: LocalDate): StatsSummary {
+            fullStatsCalls++
+            return StatsCalculator.buildSummary(dailyMap.value.values.toList(), progressMap.value.values.toList(), today, rangeDays)
+        }
 
         override fun observeStatsSummary(rangeDays: Int): Flow<StatsSummary> =
             dailyMap.map { StatsCalculator.buildSummary(it.values.toList(), progressMap.value.values.toList(), LocalDate.now(), rangeDays) }
 
         override suspend fun getAllDailyStats(): List<DailyStat> = dailyMap.value.values.toList()
-        override suspend fun restoreLearningData(progress: List<WordProgress>, dailyStats: List<DailyStat>) {
+        override suspend fun getTodayShown(dateKey: String): Int = dailyMap.value[dateKey]?.shownCount ?: 0
+        override suspend fun restoreWordProgress(wordLower: String, previous: WordProgress?) {
+            val k = wordLower.lowercase()
+            progressMap.value = if (previous == null) {
+                progressMap.value - k
+            } else {
+                progressMap.value + (k to previous)
+            }
+        }
+        override suspend fun restoreLearningData(
+            progress: List<WordProgress>,
+            dailyStats: List<DailyStat>,
+            mode: RestoreMode,
+        ) {
             progressMap.value = progress.associateBy { it.wordLower }
             dailyMap.value = dailyStats.associateBy { it.dateKey }
         }

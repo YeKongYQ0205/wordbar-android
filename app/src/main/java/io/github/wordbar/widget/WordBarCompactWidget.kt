@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -58,6 +59,11 @@ private fun CompactWidgetContent(
     val palette = ThemePalette.resolve(settings.themePreset, context)
     val bgColor = palette.start.copy(alpha = settings.barOpacity.coerceIn(0.65f, 1.0f))
     val word = snapshot.currentWord
+    val wordParams = if (word != null) {
+        actionParametersOf(WidgetActionKeys.WORD_LOWER to word.wordLower)
+    } else {
+        actionParametersOf()
+    }
 
     Row(
         modifier = GlanceModifier
@@ -91,7 +97,7 @@ private fun CompactWidgetContent(
                     maxLines = 1,
                 )
                 Text(
-                    text = word.summaryTrans(),
+                    text = if (settings.hideTrans) "自测模式 · 点击查看释义" else word.summaryTrans(),
                     style = TextStyle(color = ColorProvider(Color.White.copy(alpha = 0.88f)), fontSize = 12.sp),
                     maxLines = 1,
                 )
@@ -104,7 +110,7 @@ private fun CompactWidgetContent(
             WidgetPillButton(text = "🔊", onClick = actionRunCallback<SpeakWordAction>())
             Spacer(modifier = GlanceModifier.width(3.dp))
         }
-        WidgetPillButton(text = "✓", onClick = actionRunCallback<MarkKnownAction>())
+        WidgetPillButton(text = "✓", onClick = actionRunCallback<MarkKnownAction>(wordParams))
         Spacer(modifier = GlanceModifier.width(3.dp))
         WidgetPillButton(text = "›", onClick = actionRunCallback<NextWordAction>())
     }

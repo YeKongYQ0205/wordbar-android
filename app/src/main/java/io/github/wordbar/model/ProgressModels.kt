@@ -1,5 +1,6 @@
 package io.github.wordbar.model
 
+import io.github.wordbar.engine.SpacedRepetition
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -35,6 +36,7 @@ data class StatsSummary(
     val unknownCount: Int,
     val favoriteCount: Int,
     val touchedCount: Int,
+    val dueCount: Int = 0,
 )
 
 object StatsCalculator {
@@ -47,6 +49,7 @@ object StatsCalculator {
         progressList: List<WordProgress>,
         today: LocalDate = LocalDate.now(),
         rangeDays: Int = 7,
+        nowMillis: Long = System.currentTimeMillis(),
     ): StatsSummary {
         val safeRange = rangeDays.coerceIn(1, 365)
         val byDate = dailyStats.associateBy { it.dateKey }
@@ -76,6 +79,7 @@ object StatsCalculator {
         var known = 0
         var unknown = 0
         var favorite = 0
+        var due = 0
         for (p in progressList) {
             when (p.mastery) {
                 MasteryStatus.KNOWN -> known++
@@ -83,6 +87,7 @@ object StatsCalculator {
                 MasteryStatus.NEW -> Unit
             }
             if (p.isFavorite) favorite++
+            if (SpacedRepetition.isDue(p, nowMillis)) due++
         }
 
         return StatsSummary(
@@ -96,6 +101,7 @@ object StatsCalculator {
             unknownCount = unknown,
             favoriteCount = favorite,
             touchedCount = progressList.size,
+            dueCount = due,
         )
     }
 }

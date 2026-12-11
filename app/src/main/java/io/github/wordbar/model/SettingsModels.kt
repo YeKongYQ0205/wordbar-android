@@ -14,7 +14,22 @@ data class BarButtons(
     val showFavorite: Boolean = false,
     val showSettings: Boolean = false,
     val showDock: Boolean = true,
+    val showSpeak: Boolean = false,
 ) {
+    fun enabledCount(): Int {
+        var c = 0
+        if (showPrev) c++
+        if (showPause) c++
+        if (showNext) c++
+        if (showSpeak) c++
+        if (showKnown) c++
+        if (showUnknown) c++
+        if (showFavorite) c++
+        if (showSettings) c++
+        if (showDock) c++
+        return c
+    }
+
     fun toMask(): Int {
         var mask = 0
         if (showPrev) mask = mask or BIT_PREV
@@ -25,6 +40,7 @@ data class BarButtons(
         if (showFavorite) mask = mask or BIT_FAVORITE
         if (showSettings) mask = mask or BIT_SETTINGS
         if (showDock) mask = mask or BIT_DOCK
+        if (showSpeak) mask = mask or BIT_SPEAK
         return mask
     }
 
@@ -37,6 +53,7 @@ data class BarButtons(
         private const val BIT_FAVORITE = 1 shl 5
         private const val BIT_SETTINGS = 1 shl 6
         private const val BIT_DOCK = 1 shl 7
+        private const val BIT_SPEAK = 1 shl 8
 
         val DEFAULT = BarButtons()
 
@@ -49,6 +66,7 @@ data class BarButtons(
             showFavorite = (mask and BIT_FAVORITE) != 0,
             showSettings = (mask and BIT_SETTINGS) != 0,
             showDock = (mask and BIT_DOCK) != 0,
+            showSpeak = (mask and BIT_SPEAK) != 0,
         )
     }
 }
@@ -64,7 +82,9 @@ data class DisplaySettings(
     val autoSpeak: Boolean = false,
     val tapToSpeak: Boolean = false,
     val accent: Accent = Accent.US,
+    val speechRate: Float = 0.92f,
     val hidePron: Boolean = false,
+    val hideTrans: Boolean = false,
     val duckAudio: Boolean = true,
     val themePreset: ThemePreset = ThemePreset.BLUE,
     val fontSizeSp: Int = 15,
@@ -75,12 +95,14 @@ data class DisplaySettings(
     val overlayXFraction: Float = 0.5f,
     val overlayYPx: Int = 120,
     val autoDockLandscape: Boolean = true,
+    val lockPosition: Boolean = false,
     val bootReminder: Boolean = false,
     val lastWordId: Long = -1L,
 ) {
     fun clamped(): DisplaySettings = copy(
         staySec = staySec.coerceIn(2, 60),
         scrollSpeedDp = scrollSpeedDp.coerceIn(20, 140),
+        speechRate = speechRate.coerceIn(0.60f, 1.40f),
         fontSizeSp = fontSizeSp.coerceIn(12, 22),
         barOpacity = barOpacity.coerceIn(0.50f, 1.00f),
         barWidthFraction = barWidthFraction.coerceIn(0.60f, 0.98f),

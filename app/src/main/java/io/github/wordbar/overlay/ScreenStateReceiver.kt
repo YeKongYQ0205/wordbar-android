@@ -1,18 +1,24 @@
 package io.github.wordbar.overlay
 
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.PowerManager
 
 class ScreenStateReceiver(
-    private val onScreenInteractiveChanged: (Boolean) -> Unit,
+    private val onScreenActiveChanged: (isInteractive: Boolean, isKeyguardLocked: Boolean) -> Unit,
 ) : BroadcastReceiver() {
 
     override fun onReceive(context: Context?, intent: Intent?) {
-        when (intent?.action) {
-            Intent.ACTION_SCREEN_OFF -> onScreenInteractiveChanged(false)
-            Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> onScreenInteractiveChanged(true)
+        val action = intent?.action ?: return
+        val pm = context?.getSystemService(PowerManager::class.java)
+        val km = context?.getSystemService(KeyguardManager::class.java)
+        when (action) {
+            Intent.ACTION_SCREEN_OFF -> onScreenActiveChanged(false, km?.isKeyguardLocked ?: true)
+            Intent.ACTION_SCREEN_ON -> onScreenActiveChanged(pm?.isInteractive ?: true, km?.isKeyguardLocked ?: false)
+            Intent.ACTION_USER_PRESENT -> onScreenActiveChanged(pm?.isInteractive ?: true, false)
         }
     }
 

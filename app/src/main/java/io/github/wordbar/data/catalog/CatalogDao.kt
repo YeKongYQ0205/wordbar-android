@@ -17,6 +17,12 @@ interface CatalogDao {
     @Query("SELECT * FROM catalog_words WHERE id = :id LIMIT 1")
     suspend fun getWordById(id: Long): CatalogWordEntity?
 
+    @Query("SELECT * FROM catalog_words WHERE id IN (:ids)")
+    suspend fun getWordsByIds(ids: List<Long>): List<CatalogWordEntity>
+
+    @Query("SELECT * FROM catalog_words WHERE dict_key = :dictKey ORDER BY seq_index ASC LIMIT :limit OFFSET :offset")
+    suspend fun getWordsForDictPaged(dictKey: String, limit: Int, offset: Int): List<CatalogWordEntity>
+
     @Query(
         """
         SELECT * FROM catalog_words
@@ -30,16 +36,27 @@ interface CatalogDao {
         """
         SELECT * FROM catalog_words
         WHERE (:dictKey IS NULL OR dict_key = :dictKey)
-          AND (word_lower LIKE :prefix || '%' OR trans_json LIKE '%' || :query || '%')
-        ORDER BY CASE WHEN word_lower LIKE :prefix || '%' THEN 0 ELSE 1 END, seq_index ASC
+          AND (
+            word_lower LIKE '%' || :escapedLower || '%' ESCAPE '\'
+            OR trans_json LIKE '%' || :escapedRaw || '%' ESCAPE '\'
+          )
+        ORDER BY
+          CASE
+            WHEN word_lower = :rawLower THEN 0
+            WHEN word_lower LIKE :escapedLower || '%' ESCAPE '\' THEN 1
+            WHEN word_lower LIKE '%' || :escapedLower || '%' ESCAPE '\' THEN 2
+            ELSE 3
+          END,
+          seq_index ASC
         LIMIT :limit
         """,
     )
     suspend fun searchWords(
         dictKey: String?,
-        prefix: String,
-        query: String,
-        limit: Int = 50,
+        rawLower: String,
+        escapedLower: String,
+        escapedRaw: String,
+        limit: Int = 100,
     ): List<CatalogWordEntity>
 
     @Query("SELECT word_lower FROM catalog_words WHERE dict_key = :dictKey")

@@ -3,13 +3,16 @@ package io.github.wordbar.model
 import kotlinx.serialization.Serializable
 
 object VirtualDictKeys {
+    const val DUE_REVIEW = "@DUE"
     const val FAVORITES = "@FAV"
     const val UNKNOWN = "@UNKNOWN"
     const val KNOWN = "@KNOWN"
 
-    fun isVirtual(key: String): Boolean = key == FAVORITES || key == UNKNOWN || key == KNOWN
+    fun isVirtual(key: String): Boolean =
+        key == DUE_REVIEW || key == FAVORITES || key == UNKNOWN || key == KNOWN
 
     fun displayName(key: String): String = when (key) {
+        DUE_REVIEW -> "今日待复习"
         FAVORITES -> "收藏夹"
         UNKNOWN -> "不熟悉词本"
         KNOWN -> "已认识词本"

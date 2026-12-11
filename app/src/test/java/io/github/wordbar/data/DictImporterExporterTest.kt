@@ -117,4 +117,76 @@ class DictImporterExporterTest {
         assertEquals(42, daily[0].shownCount)
         assertEquals(9, daily[0].markedCount)
     }
+
+    @Test
+    fun parsesTsvWithCommasInTranslationAndOptionalExampleColumn() {
+        val tsv = listOf(
+            "word\tphonetic\tmeaning\texample",
+            "abandon\t/əˈbændən/\tv. 放弃, 遗弃\tHe abandoned the plan.",
+            "hello\tinterj. 你好, 喂",
+        ).joinToString("\n")
+
+        val words = DictImporterExporter.parseWordBookCsv(tsv, dictKey = "custom_tsv")
+        assertEquals(2, words.size)
+        assertEquals("abandon", words[0].word)
+        assertEquals("əˈbændən", words[0].usPhonetic)
+        assertEquals("v. 放弃, 遗弃", words[0].trans.first().tran)
+        assertEquals(1, words[0].sentences.size)
+        assertEquals("He abandoned the plan.", words[0].sentences.first().en)
+
+        assertEquals("hello", words[1].word)
+        assertEquals("", words[1].usPhonetic)
+        assertEquals("interj. 你好, 喂", words[1].trans.first().tran)
+    }
+
+    @Test
+    fun exportsAndRestoresFullBackupV2WithSettingsAndCustomBooks() {
+        val progress = listOf(
+            WordProgress("absorb", MasteryStatus.KNOWN, isFavorite = true, seenCount = 4, unknownStreak = 0, lastUpdatedMillis = 1700000001L),
+        )
+        val daily = listOf(DailyStat("2026-12-10", shownCount = 20, markedCount = 5))
+        val settings = io.github.wordbar.model.DisplaySettings(
+            dictKey = "GRE",
+            speechRate = 1.15f,
+            hideTrans = true,
+            lockPosition = true,
+            barButtons = io.github.wordbar.model.BarButtons(showSpeak = true),
+        )
+        val customBooks = listOf(
+            CustomBookBundle(
+                dictKey = "custom_demo",
+                name = "我的生词本",
+                words = DictImporterExporter.parseWordBookCsv("hello\t/həˈləʊ/\t你好, 喂", "custom_demo"),
+            ),
+        )
+
+        val raw = DictImporterExporter.exportFullBackupJson(progress, daily, settings, customBooks)
+        val restored = DictImporterExporter.parseFullBackupJson(raw)
+
+        assertEquals(progress, restored.progress)
+        assertEquals(daily, restored.dailyStats)
+        assertEquals("GRE", restored.settings?.dictKey)
+        assertEquals(1.15f, restored.settings?.speechRate ?: 0f, 0.001f)
+        assertTrue(restored.settings?.hideTrans == true)
+        assertTrue(restored.settings?.lockPosition == true)
+        assertTrue(restored.settings?.barButtons?.showSpeak == true)
+        assertEquals(1, restored.customBooks.size)
+        assertEquals("我的生词本", restored.customBooks.first().name)
+        assertEquals("hello", restored.customBooks.first().words.first().word)
+    }
+
+    @Test
+    fun exportsWordsToCsvAndReimportsCleanly() {
+        val words = DictImporterExporter.parseWordBookCsv(
+            "abandon\t/əˈbændən/\tv. 放弃, 遗弃\tHe abandoned it.",
+            "custom_src",
+        )
+        val csv = DictImporterExporter.exportWordsToCsv(words)
+        val reparsed = DictImporterExporter.parseWordBookCsv(csv, "custom_dst")
+        assertEquals(1, reparsed.size)
+        assertEquals("abandon", reparsed[0].word)
+        assertEquals("əˈbændən", reparsed[0].usPhonetic)
+        assertEquals("v. 放弃, 遗弃", reparsed[0].trans.first().tran)
+        assertEquals("He abandoned it.", reparsed[0].sentences.first().en)
+    }
 }

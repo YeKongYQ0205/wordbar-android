@@ -185,4 +185,61 @@ class OverlayGestureMathTest {
             OverlayGeometry.computeDockX(DockSide.RIGHT, safeLeft = 120, safeRight = 2320, pillWidth = 56),
         )
     }
+
+    @Test
+    fun wideBarVerticalDragDoesNotAccidentallyEdgeDock() {
+        // 1080px screen, 98% width bar = 1058px (only 11px margin on each side!)
+        // Dragging vertically with finger near screen center must NOT dock
+        assertNull(
+            OverlayGeometry.detectEdgeDockByPointer(
+                rawPointerX = 540f,
+                rawTargetX = 11,
+                safeLeft = 0,
+                safeRight = 1080,
+                windowWidth = 1058,
+                pointerEdgeThresholdPx = 60,
+                overshootThresholdPx = 100,
+            ),
+        )
+        // Dragging finger deliberately to left edge DOES dock left
+        assertEquals(
+            DockSide.LEFT,
+            OverlayGeometry.detectEdgeDockByPointer(
+                rawPointerX = 30f,
+                rawTargetX = 0,
+                safeLeft = 0,
+                safeRight = 1080,
+                windowWidth = 1058,
+                pointerEdgeThresholdPx = 60,
+                overshootThresholdPx = 100,
+            ),
+        )
+        // Overshooting past right edge DOES dock right
+        assertEquals(
+            DockSide.RIGHT,
+            OverlayGeometry.detectEdgeDockByPointer(
+                rawPointerX = 920f,
+                rawTargetX = 140,
+                safeLeft = 0,
+                safeRight = 1080,
+                windowWidth = 1058,
+                pointerEdgeThresholdPx = 60,
+                overshootThresholdPx = 100,
+            ),
+        )
+    }
+
+    @Test
+    fun lockPositionPreventsEnteringDragMode() {
+        assertFalse(
+            OverlayGeometry.shouldEnterDrag(
+                dxPx = 5f,
+                dyPx = 80f,
+                elapsedMs = 150L,
+                touchSlopPx = 16f,
+                startedOnHandle = true,
+                lockPosition = true,
+            ),
+        )
+    }
 }

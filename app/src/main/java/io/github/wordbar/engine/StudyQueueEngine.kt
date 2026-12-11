@@ -54,10 +54,36 @@ class StudyQueueEngine(
 
         if (boostUnknown && pool.size > 1) {
             val cap = maxCap()
-            val unknownExtras = pool.filter { id -> progressById[id]?.mastery == MasteryStatus.UNKNOWN }
-            for (id in unknownExtras) {
-                if (pool.size >= cap) break
-                pool.add(id)
+            if (order == PlayOrder.SEQ) {
+                // Interleave extra copies of UNKNOWN words ~6-9 slots ahead of their occurrence
+                // instead of dumping all extras at the very end of the dictionary.
+                val extraEntries = mutableListOf<Pair<Int, Long>>()
+                pool.forEachIndexed { pos, id ->
+                    val prog = progressById[id]
+                    if (prog?.mastery == MasteryStatus.UNKNOWN) {
+                        val copies = if (prog.unknownStreak >= 3) 2 else 1
+                        repeat(copies) { copyIdx ->
+                            val targetPos = (pos + 6 + copyIdx * 7).coerceAtMost(pool.size)
+                            extraEntries.add(targetPos to id)
+                        }
+                    }
+                }
+                var inserted = 0
+                for ((origTarget, id) in extraEntries.sortedBy { it.first }) {
+                    if (pool.size >= cap) break
+                    val actualPos = (origTarget + inserted).coerceIn(0, pool.size)
+                    pool.add(actualPos, id)
+                    inserted++
+                }
+            } else {
+                val unknownExtras = pool.filter { id -> progressById[id]?.mastery == MasteryStatus.UNKNOWN }
+                for (id in unknownExtras) {
+                    if (pool.size >= cap) break
+                    pool.add(id)
+                    if ((progressById[id]?.unknownStreak ?: 0) >= 3 && pool.size < cap) {
+                        pool.add(id)
+                    }
+                }
             }
         }
 
@@ -80,6 +106,10 @@ class StudyQueueEngine(
 
     fun nextId(): Pair<Long?, Boolean> {
         if (queue.isEmpty()) return Pair(null, false)
+        if (queue.size == 1) {
+            idx = 0
+            return Pair(queue[0], false)
+        }
         val nextIndex = idx + 1
         val wrapped = nextIndex >= queue.size
         idx = if (wrapped) 0 else nextIndex
@@ -101,6 +131,60 @@ class StudyQueueEngine(
         return false
     }
 
+    /** Jumps directly to wordId, inserting it at current cursor if not already in the queue. */
+    fun focusWord(wordId: Long) {
+        if (seekTo(wordId)) return
+        val insertAt = idx.coerceIn(0, queue.size)
+        queue.add(insertAt, wordId)
+        idx = insertAt
+    }
+
+    /** Removes any upcoming copies of wordId after the current cursor. */
+    fun removeUpcoming(wordId: Long): Int {
+        var removed = 0
+        var i = queue.lastIndex
+        while (i > idx) {
+            if (queue[i] == wordId) {
+                queue.removeAt(i)
+                removed++
+            }
+            i--
+        }
+        return removed
+    }
+
+    /**
+     * Removes all occurrences of wordId from the queue and keeps idx pointed at the logical next word.
+     * Returns true if the queue wrapped past the end or became empty.
+     */
+    fun removeAllAndAdvance(wordId: Long): Boolean {
+        if (queue.isEmpty()) return true
+        var removedBefore = 0
+        var removedCurrent = false
+        val iter = queue.listIterator()
+        var origIndex = 0
+        while (iter.hasNext()) {
+            val v = iter.next()
+            if (v == wordId) {
+                iter.remove()
+                if (origIndex < idx) removedBefore++
+                if (origIndex == idx) removedCurrent = true
+            }
+            origIndex++
+        }
+        if (queue.isEmpty()) {
+            idx = 0
+            return true
+        }
+        var nextIdx = idx - removedBefore
+        if (!removedCurrent) {
+            nextIdx += 1
+        }
+        val wrapped = nextIdx >= queue.size
+        idx = if (wrapped) 0 else nextIdx.coerceAtLeast(0)
+        return wrapped
+    }
+
     fun enqueueSoon(wordId: Long, offsetRange: IntRange = 3..8) {
         if (queue.isEmpty() || queue.size >= maxCap()) return
         val minOff = max(1, offsetRange.first)
@@ -114,6 +198,8 @@ class StudyQueueEngine(
         if (queue.isEmpty()) return Pair(0, 0)
         return Pair(idx + 1, queue.size)
     }
+
+    fun size(): Int = queue.size
 
     private fun maxCap(): Int = max(baseSize + 4, (baseSize * 1.5).toInt())
 }

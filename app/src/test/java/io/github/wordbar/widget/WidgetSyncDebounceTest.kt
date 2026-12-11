@@ -35,4 +35,32 @@ class WidgetSyncDebounceTest {
         advanceUntilIdle()
         assertEquals(2, executions)
     }
+
+    @Test
+    fun nonUrgentAutoCycleSyncsAreThrottledWhileUrgentRunsImmediately() = runTest {
+        var executions = 0
+        val bridge = DebouncedWidgetSyncBridge(
+            scope = this,
+            debounceMs = 150L,
+            backgroundThrottleMs = 30_000L,
+            clockMillis = { testScheduler.currentTime },
+            performSync = { executions++ },
+        )
+
+        // First non-urgent sync executes after debounce because no prior sync happened
+        bridge.requestSync(urgent = false)
+        advanceTimeBy(200L)
+        assertEquals(1, executions)
+
+        // Second non-urgent sync 5s later is throttled until 30s window elapses
+        advanceTimeBy(5_000L)
+        bridge.requestSync(urgent = false)
+        advanceTimeBy(5_000L)
+        assertEquals(1, executions)
+
+        // Urgent user action preempts throttle and fires after 150ms
+        bridge.requestSync(urgent = true)
+        advanceTimeBy(200L)
+        assertEquals(2, executions)
+    }
 }

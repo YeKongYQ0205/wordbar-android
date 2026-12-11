@@ -7,6 +7,7 @@ import io.github.wordbar.data.user.CustomWordEntity
 import io.github.wordbar.data.user.DailyStatEntity
 import io.github.wordbar.data.user.UserDao
 import io.github.wordbar.data.user.WordProgressEntity
+import io.github.wordbar.engine.SpacedRepetition
 import io.github.wordbar.model.DailyStat
 import io.github.wordbar.model.DictMeta
 import io.github.wordbar.model.ExamItem
@@ -22,6 +23,37 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.serialization.json.Json
 import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
+
+object SearchQueryHelper {
+    fun escapeLike(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            when (ch) {
+                '\\', '%', '_' -> {
+                    sb.append('\\')
+                    sb.append(ch)
+                }
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Filters out false-positive hits caused by SQL LIKE matching JSON field keys
+     * (e.g. searching "pos" or "tran" against trans_json).
+     */
+    fun matchesWord(entry: WordEntry, query: String): Boolean {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return false
+        val lower = trimmed.lowercase()
+        if (entry.wordLower.contains(lower)) return true
+        return entry.trans.any { t ->
+            t.tran.contains(trimmed, ignoreCase = true)
+        }
+    }
+}
 
 data class DictPool(
     val dictKey: String,
@@ -34,19 +66,29 @@ interface WordRepository {
     suspend fun getAllDicts(): List<DictMeta>
     suspend fun loadDictPool(dictKey: String): DictPool
     suspend fun getWordById(id: Long): WordEntry?
+    suspend fun getWordsForDict(dictKey: String, limit: Int = 200, offset: Int = 0): List<WordEntry> = emptyList()
     suspend fun searchWords(query: String, dictKey: String? = null, limit: Int = 50): List<WordEntry>
     suspend fun getProgress(wordLower: String): WordProgress?
     suspend fun getAllProgress(): List<WordProgress>
     suspend fun markMastery(wordLower: String, status: MasteryStatus, nowMillis: Long = System.currentTimeMillis()): WordProgress
+    suspend fun restoreWordProgress(wordLower: String, previous: WordProgress?) {}
     suspend fun toggleFavorite(wordLower: String, nowMillis: Long = System.currentTimeMillis()): WordProgress
     suspend fun incrementShown(dateKey: String = StatsCalculator.formatDate(LocalDate.now()), delta: Int = 1)
+    suspend fun getTodayShown(dateKey: String = StatsCalculator.formatDate(LocalDate.now())): Int =
+        getStatsSummary(rangeDays = 1).todayShown
     suspend fun getStatsSummary(rangeDays: Int = 7, today: LocalDate = LocalDate.now()): StatsSummary
     fun observeStatsSummary(rangeDays: Int = 7): Flow<StatsSummary>
     suspend fun getAllDailyStats(): List<DailyStat>
-    suspend fun restoreLearningData(progress: List<WordProgress>, dailyStats: List<DailyStat>)
+    suspend fun restoreLearningData(
+        progress: List<WordProgress>,
+        dailyStats: List<DailyStat>,
+        mode: RestoreMode = RestoreMode.MERGE_LATEST,
+    )
     suspend fun resetAllLearningData()
     suspend fun saveCustomBook(dictKey: String, name: String, words: List<WordEntry>)
+    suspend fun renameCustomBook(dictKey: String, newName: String) {}
     suspend fun deleteCustomBook(dictKey: String)
+    suspend fun getAllCustomBookBundles(): List<CustomBookBundle> = emptyList()
 
     companion object {
         const val CUSTOM_ID_OFFSET: Long = 1_000_000_000L
@@ -61,6 +103,9 @@ class RoomWordRepository(
     private val runInUserTransaction: suspend (suspend () -> Unit) -> Unit = { block -> block() },
 ) : WordRepository {
 
+    // word_catalog.db is immutable read-only; cache per-book word lowers to avoid 49k-row scans on every DictsScreen open.
+    private val catalogLowersCache = ConcurrentHashMap<String, List<String>>()
+
     override suspend fun getAllDicts(): List<DictMeta> {
         val progressMap = userDao.getAllProgress().associateBy { it.wordLower }
         val knownSet = progressMap.values
@@ -68,7 +113,9 @@ class RoomWordRepository(
             .mapTo(HashSet()) { it.wordLower }
 
         val builtIn = catalogDao.getAllBooks().map { book ->
-            val lowers = catalogDao.getWordLowersForDict(book.dictKey)
+            val lowers = catalogLowersCache[book.dictKey] ?: catalogDao.getWordLowersForDict(book.dictKey).also {
+                catalogLowersCache[book.dictKey] = it
+            }
             val knownCount = lowers.count { it in knownSet }
             DictMeta(
                 key = book.dictKey,
@@ -95,15 +142,11 @@ class RoomWordRepository(
     }
 
     override suspend fun loadDictPool(dictKey: String): DictPool {
-        val allProgress = userDao.getAllProgress().associate { it.wordLower to it.toModel() }
+        val allProgressList = userDao.getAllProgress().map { it.toModel() }
+        val allProgress = allProgressList.associateBy { it.wordLower }
 
         if (VirtualDictKeys.isVirtual(dictKey)) {
-            val targetLowers = when (dictKey) {
-                VirtualDictKeys.FAVORITES -> userDao.getFavoriteWordLowers()
-                VirtualDictKeys.UNKNOWN -> userDao.getWordLowersByMastery(MasteryStatus.UNKNOWN.name)
-                VirtualDictKeys.KNOWN -> userDao.getWordLowersByMastery(MasteryStatus.KNOWN.name)
-                else -> emptyList()
-            }
+            val targetLowers = resolveVirtualLowers(dictKey, allProgressList)
             val resolvedIds = mutableListOf<Long>()
             val progressById = HashMap<Long, WordProgress>()
             val seen = HashSet<String>()
@@ -159,6 +202,20 @@ class RoomWordRepository(
         return DictPool(book.dictKey, book.name, ids, progressById)
     }
 
+    private suspend fun resolveVirtualLowers(
+        dictKey: String,
+        allProgressList: List<WordProgress>? = null,
+    ): List<String> = when (dictKey) {
+        VirtualDictKeys.DUE_REVIEW -> {
+            val list = allProgressList ?: userDao.getAllProgress().map { it.toModel() }
+            SpacedRepetition.sortDueWordLowers(list)
+        }
+        VirtualDictKeys.FAVORITES -> userDao.getFavoriteWordLowers()
+        VirtualDictKeys.UNKNOWN -> userDao.getWordLowersByMastery(MasteryStatus.UNKNOWN.name)
+        VirtualDictKeys.KNOWN -> userDao.getWordLowersByMastery(MasteryStatus.KNOWN.name)
+        else -> emptyList()
+    }
+
     override suspend fun getWordById(id: Long): WordEntry? {
         return if (id >= WordRepository.CUSTOM_ID_OFFSET) {
             userDao.getCustomWordById(id - WordRepository.CUSTOM_ID_OFFSET)?.toModel(json)
@@ -167,20 +224,69 @@ class RoomWordRepository(
         }
     }
 
+    override suspend fun getWordsForDict(dictKey: String, limit: Int, offset: Int): List<WordEntry> {
+        val safeLimit = limit.coerceIn(1, 50_000)
+        val safeOffset = offset.coerceAtLeast(0)
+        if (VirtualDictKeys.isVirtual(dictKey)) {
+            val allLowers = resolveVirtualLowers(dictKey)
+            if (safeOffset >= allLowers.size) return emptyList()
+            val slice = allLowers.subList(safeOffset, (safeOffset + safeLimit).coerceAtMost(allLowers.size))
+            val result = ArrayList<WordEntry>(slice.size)
+            val seen = HashSet<String>()
+            for (chunk in slice.chunked(500)) {
+                val catWords = catalogDao.getFirstWordsByLowers(chunk).associateBy { it.wordLower }
+                val custWords = userDao.getFirstCustomWordsByLowers(chunk).associateBy { it.wordLower }
+                for (lower in chunk) {
+                    if (!seen.add(lower)) continue
+                    val entry = catWords[lower]?.toModel(json) ?: custWords[lower]?.toModel(json) ?: continue
+                    result.add(entry)
+                }
+            }
+            return result
+        }
+        if (dictKey.startsWith(WordRepository.CUSTOM_BOOK_PREFIX)) {
+            return userDao.getCustomWordsPaged(dictKey, safeLimit, safeOffset).map { it.toModel(json) }
+        }
+        return catalogDao.getWordsForDictPaged(dictKey, safeLimit, safeOffset).map { it.toModel(json) }
+    }
+
     override suspend fun searchWords(query: String, dictKey: String?, limit: Int): List<WordEntry> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
-        val prefix = trimmed.lowercase()
-        val scopeKey = dictKey?.takeUnless { VirtualDictKeys.isVirtual(it) }
+        val rawLower = trimmed.lowercase()
+        val escapedLower = SearchQueryHelper.escapeLike(rawLower)
+        val escapedRaw = SearchQueryHelper.escapeLike(trimmed)
 
+        if (dictKey != null && VirtualDictKeys.isVirtual(dictKey)) {
+            val words = getWordsForDict(dictKey, limit = 5_000, offset = 0)
+            return words.filter { SearchQueryHelper.matchesWord(it, trimmed) }
+                .distinctBy { it.wordLower }
+                .take(limit)
+        }
+
+        val queryLimit = (limit * 3).coerceAtLeast(100)
         val results = mutableListOf<WordEntry>()
-        if (scopeKey == null || !scopeKey.startsWith(WordRepository.CUSTOM_BOOK_PREFIX)) {
-            results += catalogDao.searchWords(scopeKey, prefix, trimmed, limit).map { it.toModel(json) }
+        if (dictKey == null || !dictKey.startsWith(WordRepository.CUSTOM_BOOK_PREFIX)) {
+            results += catalogDao.searchWords(dictKey, rawLower, escapedLower, escapedRaw, queryLimit)
+                .map { it.toModel(json) }
+                .filter { SearchQueryHelper.matchesWord(it, trimmed) }
         }
-        if (scopeKey == null || scopeKey.startsWith(WordRepository.CUSTOM_BOOK_PREFIX)) {
-            results += userDao.searchCustomWords(scopeKey, prefix, trimmed, limit).map { it.toModel(json) }
+        if (dictKey == null || dictKey.startsWith(WordRepository.CUSTOM_BOOK_PREFIX)) {
+            results += userDao.searchCustomWords(dictKey, rawLower, escapedLower, escapedRaw, queryLimit)
+                .map { it.toModel(json) }
+                .filter { SearchQueryHelper.matchesWord(it, trimmed) }
         }
-        return results.distinctBy { it.wordLower }.take(limit)
+        return results
+            .distinctBy { it.wordLower }
+            .sortedBy {
+                when {
+                    it.wordLower == rawLower -> 0
+                    it.wordLower.startsWith(rawLower) -> 1
+                    it.wordLower.contains(rawLower) -> 2
+                    else -> 3
+                }
+            }
+            .take(limit)
     }
 
     override suspend fun getProgress(wordLower: String): WordProgress? {
@@ -200,16 +306,33 @@ class RoomWordRepository(
         lateinit var updated: WordProgress
         runInUserTransaction {
             val existing = userDao.getProgress(key)?.toModel() ?: WordProgress(wordLower = key)
+            val isResetToNew = status == MasteryStatus.NEW
             updated = existing.copy(
                 mastery = status,
-                seenCount = existing.seenCount + 1,
-                unknownStreak = if (status == MasteryStatus.UNKNOWN) existing.unknownStreak + 1 else 0,
+                seenCount = if (isResetToNew) existing.seenCount else existing.seenCount + 1,
+                unknownStreak = when (status) {
+                    MasteryStatus.UNKNOWN -> existing.unknownStreak + 1
+                    MasteryStatus.KNOWN, MasteryStatus.NEW -> 0
+                },
                 lastUpdatedMillis = nowMillis,
             )
             userDao.upsertProgress(updated.toEntity())
-            bumpDaily(markedDelta = 1)
+            if (!isResetToNew) {
+                bumpDaily(markedDelta = 1)
+            }
         }
         return updated
+    }
+
+    override suspend fun restoreWordProgress(wordLower: String, previous: WordProgress?) {
+        val key = wordLower.trim().lowercase()
+        runInUserTransaction {
+            if (previous == null) {
+                userDao.deleteProgress(key)
+            } else {
+                userDao.upsertProgress(previous.toEntity())
+            }
+        }
     }
 
     override suspend fun toggleFavorite(wordLower: String, nowMillis: Long): WordProgress {
@@ -217,13 +340,15 @@ class RoomWordRepository(
         lateinit var updated: WordProgress
         runInUserTransaction {
             val existing = userDao.getProgress(key)?.toModel() ?: WordProgress(wordLower = key)
+            val nextFav = !existing.isFavorite
             updated = existing.copy(
-                isFavorite = !existing.isFavorite,
-                seenCount = existing.seenCount + 1,
+                isFavorite = nextFav,
                 lastUpdatedMillis = nowMillis,
             )
             userDao.upsertProgress(updated.toEntity())
-            bumpDaily(markedDelta = 1)
+            if (nextFav) {
+                bumpDaily(markedDelta = 1)
+            }
         }
         return updated
     }
@@ -239,6 +364,10 @@ class RoomWordRepository(
             )
             userDao.upsertDailyStat(updated)
         }
+    }
+
+    override suspend fun getTodayShown(dateKey: String): Int {
+        return userDao.getDailyStat(dateKey)?.shownCount ?: 0
     }
 
     private suspend fun bumpDaily(
@@ -277,12 +406,28 @@ class RoomWordRepository(
         return userDao.getAllDailyStats().map { DailyStat(it.dateKey, it.shownCount, it.markedCount) }
     }
 
-    override suspend fun restoreLearningData(progress: List<WordProgress>, dailyStats: List<DailyStat>) {
+    override suspend fun restoreLearningData(
+        progress: List<WordProgress>,
+        dailyStats: List<DailyStat>,
+        mode: RestoreMode,
+    ) {
         runInUserTransaction {
-            progress.chunked(500).forEach { chunk ->
+            val finalProgress: List<WordProgress>
+            val finalDaily: List<DailyStat>
+            if (mode == RestoreMode.OVERWRITE) {
+                userDao.resetAllLearningData()
+                finalProgress = progress
+                finalDaily = dailyStats
+            } else {
+                val localProgress = userDao.getAllProgress().map { it.toModel() }
+                val localDaily = userDao.getAllDailyStats().map { DailyStat(it.dateKey, it.shownCount, it.markedCount) }
+                finalProgress = BackupMerger.mergeProgress(localProgress, progress)
+                finalDaily = BackupMerger.mergeDailyStats(localDaily, dailyStats)
+            }
+            finalProgress.chunked(500).forEach { chunk ->
                 userDao.upsertProgressBatch(chunk.map { it.toEntity() })
             }
-            dailyStats.chunked(500).forEach { chunk ->
+            finalDaily.chunked(500).forEach { chunk ->
                 userDao.upsertDailyStatBatch(
                     chunk.map { DailyStatEntity(it.dateKey, it.shownCount, it.markedCount) },
                 )
@@ -330,8 +475,21 @@ class RoomWordRepository(
         }
     }
 
+    override suspend fun renameCustomBook(dictKey: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        userDao.renameCustomBook(dictKey, trimmed)
+    }
+
     override suspend fun deleteCustomBook(dictKey: String) {
         userDao.deleteCustomBookWithWords(dictKey)
+    }
+
+    override suspend fun getAllCustomBookBundles(): List<CustomBookBundle> {
+        return userDao.getAllCustomBooks().map { book ->
+            val words = userDao.getAllCustomWordsForBook(book.dictKey).map { it.toModel(json) }
+            CustomBookBundle(dictKey = book.dictKey, name = book.name, words = words)
+        }
     }
 }
 

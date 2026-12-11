@@ -17,6 +17,7 @@ import io.github.wordbar.model.DisplaySettings
 import io.github.wordbar.model.PlayOrder
 import io.github.wordbar.model.ThemePreset
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
@@ -26,18 +27,40 @@ interface SettingsRepository {
     val settings: Flow<DisplaySettings>
     suspend fun getCurrent(): DisplaySettings
     suspend fun update(transform: (DisplaySettings) -> DisplaySettings): DisplaySettings
+    suspend fun getLastWordId(): Long = getCurrent().lastWordId
+    suspend fun saveLastWordId(wordId: Long) {
+        update { it.copy(lastWordId = wordId) }
+    }
 }
 
 class DataStoreSettingsRepository(
     context: Context,
 ) : SettingsRepository {
-    private val dataStore = context.applicationContext.wordBarDataStore
+    private val appContext = context.applicationContext
+    private val dataStore = appContext.wordBarDataStore
+    private val cursorPrefs = appContext.getSharedPreferences("wordbar_playback_cursor", Context.MODE_PRIVATE)
 
-    override val settings: Flow<DisplaySettings> = dataStore.data.map { prefs ->
-        prefs.toDisplaySettings()
-    }
+    override val settings: Flow<DisplaySettings> = dataStore.data
+        .map { prefs -> prefs.toDisplaySettings() }
+        .distinctUntilChanged()
 
     override suspend fun getCurrent(): DisplaySettings = settings.first()
+
+    override suspend fun getLastWordId(): Long {
+        if (cursorPrefs.contains(CURSOR_KEY_LAST_WORD_ID)) {
+            return cursorPrefs.getLong(CURSOR_KEY_LAST_WORD_ID, -1L)
+        }
+        val legacy = dataStore.data.first()[KEY_LAST_WORD_ID] ?: -1L
+        if (legacy > 0L) {
+            cursorPrefs.edit().putLong(CURSOR_KEY_LAST_WORD_ID, legacy).apply()
+        }
+        return legacy
+    }
+
+    override suspend fun saveLastWordId(wordId: Long) {
+        if (cursorPrefs.getLong(CURSOR_KEY_LAST_WORD_ID, Long.MIN_VALUE) == wordId) return
+        cursorPrefs.edit().putLong(CURSOR_KEY_LAST_WORD_ID, wordId).apply()
+    }
 
     override suspend fun update(transform: (DisplaySettings) -> DisplaySettings): DisplaySettings {
         var saved = DisplaySettings()
@@ -54,7 +77,9 @@ class DataStoreSettingsRepository(
             mutable[KEY_AUTO_SPEAK] = saved.autoSpeak
             mutable[KEY_TAP_SPEAK] = saved.tapToSpeak
             mutable[KEY_ACCENT] = saved.accent.name
+            mutable[KEY_SPEECH_RATE] = saved.speechRate
             mutable[KEY_HIDE_PRON] = saved.hidePron
+            mutable[KEY_HIDE_TRANS] = saved.hideTrans
             mutable[KEY_DUCK_AUDIO] = saved.duckAudio
             mutable[KEY_THEME] = saved.themePreset.name
             mutable[KEY_FONT_SIZE] = saved.fontSizeSp
@@ -65,8 +90,11 @@ class DataStoreSettingsRepository(
             mutable[KEY_POS_X_FRAC] = saved.overlayXFraction
             mutable[KEY_POS_Y_PX] = saved.overlayYPx
             mutable[KEY_AUTO_DOCK_LAND] = saved.autoDockLandscape
+            mutable[KEY_LOCK_POSITION] = saved.lockPosition
             mutable[KEY_BOOT_REMINDER] = saved.bootReminder
-            mutable[KEY_LAST_WORD_ID] = saved.lastWordId
+        }
+        if (saved.lastWordId != -1L) {
+            saveLastWordId(saved.lastWordId)
         }
         return saved
     }
@@ -84,7 +112,9 @@ class DataStoreSettingsRepository(
             autoSpeak = this[KEY_AUTO_SPEAK] ?: defaults.autoSpeak,
             tapToSpeak = this[KEY_TAP_SPEAK] ?: defaults.tapToSpeak,
             accent = enumOrDefault(this[KEY_ACCENT], defaults.accent),
+            speechRate = this[KEY_SPEECH_RATE] ?: defaults.speechRate,
             hidePron = this[KEY_HIDE_PRON] ?: defaults.hidePron,
+            hideTrans = this[KEY_HIDE_TRANS] ?: defaults.hideTrans,
             duckAudio = this[KEY_DUCK_AUDIO] ?: defaults.duckAudio,
             themePreset = enumOrDefault(this[KEY_THEME], defaults.themePreset),
             fontSizeSp = this[KEY_FONT_SIZE] ?: defaults.fontSizeSp,
@@ -95,8 +125,9 @@ class DataStoreSettingsRepository(
             overlayXFraction = this[KEY_POS_X_FRAC] ?: defaults.overlayXFraction,
             overlayYPx = this[KEY_POS_Y_PX] ?: defaults.overlayYPx,
             autoDockLandscape = this[KEY_AUTO_DOCK_LAND] ?: defaults.autoDockLandscape,
+            lockPosition = this[KEY_LOCK_POSITION] ?: defaults.lockPosition,
             bootReminder = this[KEY_BOOT_REMINDER] ?: defaults.bootReminder,
-            lastWordId = this[KEY_LAST_WORD_ID] ?: defaults.lastWordId,
+            lastWordId = -1L,
         ).clamped()
     }
 
@@ -106,6 +137,7 @@ class DataStoreSettingsRepository(
     }
 
     companion object {
+        private const val CURSOR_KEY_LAST_WORD_ID = "last_word_id"
         private val KEY_DICT = stringPreferencesKey("dict_key")
         private val KEY_MODE = stringPreferencesKey("display_mode")
         private val KEY_STAY_SEC = intPreferencesKey("stay_sec")
@@ -116,7 +148,9 @@ class DataStoreSettingsRepository(
         private val KEY_AUTO_SPEAK = booleanPreferencesKey("auto_speak")
         private val KEY_TAP_SPEAK = booleanPreferencesKey("tap_to_speak")
         private val KEY_ACCENT = stringPreferencesKey("accent")
+        private val KEY_SPEECH_RATE = floatPreferencesKey("speech_rate")
         private val KEY_HIDE_PRON = booleanPreferencesKey("hide_pron")
+        private val KEY_HIDE_TRANS = booleanPreferencesKey("hide_trans")
         private val KEY_DUCK_AUDIO = booleanPreferencesKey("duck_audio")
         private val KEY_THEME = stringPreferencesKey("theme_preset")
         private val KEY_FONT_SIZE = intPreferencesKey("font_size_sp")
@@ -127,6 +161,7 @@ class DataStoreSettingsRepository(
         private val KEY_POS_X_FRAC = floatPreferencesKey("overlay_x_fraction")
         private val KEY_POS_Y_PX = intPreferencesKey("overlay_y_px")
         private val KEY_AUTO_DOCK_LAND = booleanPreferencesKey("auto_dock_landscape")
+        private val KEY_LOCK_POSITION = booleanPreferencesKey("lock_position")
         private val KEY_BOOT_REMINDER = booleanPreferencesKey("boot_reminder")
         private val KEY_LAST_WORD_ID = longPreferencesKey("last_word_id")
     }

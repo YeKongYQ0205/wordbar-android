@@ -1,6 +1,7 @@
 package io.github.wordbar.ui.home
 
 import android.Manifest
+import android.app.Activity
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -77,6 +81,7 @@ import io.github.wordbar.system.RomGuideProvider
 import io.github.wordbar.ui.theme.ThemePalette
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     container: AppContainer,
@@ -95,12 +100,22 @@ fun HomeScreen(
 
     var permStatus by remember { mutableStateOf(PermissionHelper.inspect(context)) }
     var pendingAutoStartAfterOverlayGrant by remember { mutableStateOf(false) }
+    var notifPromptedOnce by remember { mutableStateOf(false) }
     var romGuideExpanded by remember { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) {
+    ) { granted ->
+        notifPromptedOnce = true
         permStatus = PermissionHelper.inspect(context)
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val activity = context as? Activity
+            val canAskAgain = activity != null &&
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+            if (!canAskAgain) {
+                runCatching { context.startActivity(PermissionHelper.notificationSettingsIntent(context)) }
+            }
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -215,7 +230,12 @@ fun HomeScreen(
                             containerColor = if (snapshot.isOverlayRunning) {
                                 Color(0xFFE5484D)
                             } else {
-                                palette.accent
+                                MaterialTheme.colorScheme.primary
+                            },
+                            contentColor = if (snapshot.isOverlayRunning) {
+                                Color.White
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary
                             },
                         ),
                     ) {
@@ -229,9 +249,13 @@ fun HomeScreen(
                     }
                 }
 
-                // Live interactive preview bar
+                // Live interactive preview bar: autoAdvance = false so preview never fights with active overlay
                 Text(
-                    text = "实时预览（可直接点按体验）",
+                    text = if (snapshot.isOverlayRunning) {
+                        "实时预览（悬浮条运行中，手动点击/滑动可同步控制）"
+                    } else {
+                        "实时预览（可直接点按朗读、滑动切词或标记）"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -239,17 +263,27 @@ fun HomeScreen(
                     snapshot = snapshot,
                     settings = settings,
                     isExpanded = false,
-                    isScreenInteractive = true,
+                    isScreenInteractive = !snapshot.isOverlayRunning,
+                    autoAdvance = false,
                     onTapBar = { container.coordinator.speakCurrent() },
                     onLongPressBar = {},
-                    onSwipeNext = { scope.launch { container.coordinator.nextWord(countAsShown = false) } },
+                    onSwipeNext = {
+                        scope.launch {
+                            container.coordinator.nextWord(countAsShown = false, allowAutoSpeak = true, syncWidgetImmediately = true)
+                        }
+                    },
                     onSwipePrev = { scope.launch { container.coordinator.prevWord() } },
                     onDragStart = { Pair(0, 0) },
                     onDragTo = { _, _ -> },
                     onDragEnd = {},
                     onPrev = { scope.launch { container.coordinator.prevWord() } },
                     onTogglePause = { container.coordinator.togglePaused() },
-                    onNext = { scope.launch { container.coordinator.nextWord(countAsShown = false) } },
+                    onNext = {
+                        scope.launch {
+                            container.coordinator.nextWord(countAsShown = false, allowAutoSpeak = true, syncWidgetImmediately = true)
+                        }
+                    },
+                    onSpeak = { container.coordinator.speakCurrent() },
                     onMarkKnown = {
                         snapshot.currentWord?.let { w ->
                             scope.launch { container.coordinator.markMasteryAndNext(w.wordLower, MasteryStatus.KNOWN) }
@@ -260,6 +294,7 @@ fun HomeScreen(
                             scope.launch { container.coordinator.markMasteryAndNext(w.wordLower, MasteryStatus.UNKNOWN) }
                         }
                     },
+                    onUndoMark = { scope.launch { container.coordinator.undoLastMark() } },
                     onToggleFavorite = {
                         snapshot.currentWord?.let { w ->
                             scope.launch { container.coordinator.toggleFavorite(w.wordLower) }
@@ -270,10 +305,11 @@ fun HomeScreen(
                     onToastConsumed = { container.coordinator.clearToast() },
                 )
 
-                // Quick mode switcher
-                Row(
+                // Quick mode & self-test switcher (FlowRow avoids narrow-screen vertical chip squishing)
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     FilterChip(
                         selected = settings.displayMode == DisplayMode.SCROLL,
@@ -292,6 +328,15 @@ fun HomeScreen(
                             }
                         },
                         label = { Text("定时静止 (${settings.staySec}s)") },
+                    )
+                    FilterChip(
+                        selected = settings.hideTrans,
+                        onClick = {
+                            scope.launch {
+                                container.coordinator.updateSettings { it.copy(hideTrans = !it.hideTrans) }
+                            }
+                        },
+                        label = { Text("自测遮义") },
                     )
                 }
             }
@@ -312,7 +357,7 @@ fun HomeScreen(
                 val todayShown = stats?.todayShown ?: snapshot.todayShown
                 val fraction = (todayShown.toFloat() / goal.toFloat()).coerceIn(0f, 1f)
                 val trackColor = MaterialTheme.colorScheme.surfaceVariant
-                val ringColor = palette.accent
+                val ringColor = MaterialTheme.colorScheme.primary
 
                 Box(modifier = Modifier.size(68.dp), contentAlignment = Alignment.Center) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -341,8 +386,14 @@ fun HomeScreen(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
+                    val dueCount = stats?.dueCount ?: 0
+                    val subLine = if (dueCount > 0) {
+                        "连续打卡 ${stats?.streakDays ?: 0} 天 · 已认识 ${stats?.knownCount ?: 0} · 待复习 $dueCount 词"
+                    } else {
+                        "连续打卡 ${stats?.streakDays ?: 0} 天 · 已认识 ${stats?.knownCount ?: 0} 词"
+                    }
                     Text(
-                        text = "连续打卡 ${stats?.streakDays ?: 0} 天 · 已认识 ${stats?.knownCount ?: 0} 词",
+                        text = subLine,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -392,8 +443,15 @@ fun HomeScreen(
                     subtitle = if (permStatus.notificationGranted) "已开启，支持下拉快捷切词与暂停" else "用于常驻服务保活及通知栏控制",
                     granted = permStatus.notificationGranted,
                     onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permStatus.notificationGranted) {
+                            val activity = context as? Activity
+                            val permanentlyDenied = notifPromptedOnce && activity != null &&
+                                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+                            if (permanentlyDenied) {
+                                context.startActivity(PermissionHelper.notificationSettingsIntent(context))
+                            } else {
+                                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
                         } else {
                             context.startActivity(PermissionHelper.notificationSettingsIntent(context))
                         }

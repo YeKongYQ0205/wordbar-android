@@ -22,9 +22,14 @@ class WidgetRefreshWorker(
         }
         val coordinator = app.container.coordinator
         coordinator.ensureInitialized()
-        // Only auto-rotate home widget when overlay is NOT actively cycling words
+        // Only auto-rotate home widget when overlay is NOT actively cycling words;
+        // never trigger auto-speak from a background WorkManager tick.
         if (!coordinator.snapshot.value.isOverlayRunning) {
-            coordinator.nextWord(countAsShown = false)
+            coordinator.nextWord(
+                countAsShown = false,
+                allowAutoSpeak = false,
+                syncWidgetImmediately = true,
+            )
         } else {
             GlanceWidgetSyncHelper.syncAllIfPresent(app)
         }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,9 +21,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dock
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
@@ -30,12 +33,14 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -50,13 +55,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -86,7 +92,6 @@ fun FloatingBarContent(
     onSwipeNext: () -> Unit,
     onSwipePrev: () -> Unit,
     onDragStart: () -> Pair<Int, Int>,
-    onReadRawTouch: (() -> Pair<Float, Float>)? = null,
     onDragTo: (Int, Int) -> Unit,
     onDragEnd: () -> Unit,
     onPrev: () -> Unit,
@@ -99,6 +104,11 @@ fun FloatingBarContent(
     onDockToEdge: () -> Unit,
     onToastConsumed: () -> Unit,
     modifier: Modifier = Modifier,
+    onReadRawTouch: (() -> Pair<Float, Float>)? = null,
+    autoAdvance: Boolean = true,
+    onAutoAdvanceNext: (() -> Unit)? = null,
+    onSpeak: (() -> Unit)? = null,
+    onUndoMark: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val hostView = LocalView.current
@@ -118,7 +128,10 @@ fun FloatingBarContent(
         )
     }
 
-    val latestOnNext by rememberUpdatedState(onNext)
+    val wordId = snapshot.currentWord?.id ?: -1L
+    var transPeeked by remember(wordId, settings.hideTrans) { mutableStateOf(false) }
+
+    val latestAutoNext by rememberUpdatedState(onAutoAdvanceNext ?: onNext)
     val latestOnTap by rememberUpdatedState(onTapBar)
     val latestOnLongPress by rememberUpdatedState(onLongPressBar)
     val latestOnSwipeNext by rememberUpdatedState(onSwipeNext)
@@ -127,17 +140,23 @@ fun FloatingBarContent(
     val latestReadRawTouch by rememberUpdatedState(onReadRawTouch)
     val latestOnDragTo by rememberUpdatedState(onDragTo)
     val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnSpeak by rememberUpdatedState(onSpeak)
+    val latestLockPosition by rememberUpdatedState(settings.lockPosition)
+    val latestHideTrans by rememberUpdatedState(settings.hideTrans)
+    val latestTapToSpeak by rememberUpdatedState(settings.tapToSpeak)
+    val latestIsExpanded by rememberUpdatedState(isExpanded)
 
-    // Brief toast auto-dismiss
-    LaunchedEffect(snapshot.toastMessage) {
+    // Brief toast auto-dismiss (give slightly more time when Undo is actionable)
+    val toastShowsUndo = snapshot.canUndoMark && onUndoMark != null &&
+        snapshot.toastMessage?.contains("已标记") == true
+    LaunchedEffect(snapshot.toastMessage, toastShowsUndo) {
         if (snapshot.toastMessage != null) {
-            delay(700L)
+            delay(if (toastShowsUndo) 2000L else 850L)
             onToastConsumed()
         }
     }
 
-    // Flash mode timer (freezes accurately when paused, expanded, or screen off)
-    val wordId = snapshot.currentWord?.id ?: -1L
+    // Flash mode timer (freezes accurately when paused, expanded, hidden, or in preview mode)
     var remainingFlashMs by remember(wordId, settings.displayMode, settings.staySec) {
         mutableLongStateOf(settings.staySec * 1000L)
     }
@@ -148,8 +167,9 @@ fun FloatingBarContent(
         snapshot.isPaused,
         isExpanded,
         isScreenInteractive,
+        autoAdvance,
     ) {
-        if (settings.displayMode != DisplayMode.FLASH || wordId < 0L) return@LaunchedEffect
+        if (!autoAdvance || settings.displayMode != DisplayMode.FLASH || wordId < 0L) return@LaunchedEffect
         if (snapshot.isPaused || isExpanded || !isScreenInteractive) return@LaunchedEffect
         val tickMs = 200L
         while (remainingFlashMs > 0L) {
@@ -157,11 +177,12 @@ fun FloatingBarContent(
             remainingFlashMs -= tickMs
         }
         remainingFlashMs = settings.staySec * 1000L
-        latestOnNext()
+        latestAutoNext()
     }
 
     val swipeThresholdPx = with(density) { 48.dp.toPx() }
     val handleWidthPx = with(density) { 42.dp.toPx() }
+    val barHeightDp = (settings.fontSizeSp * 2.1f + 13f).coerceIn(44f, 62f).dp
 
     val progressFraction = if (snapshot.dailyGoal > 0) {
         (snapshot.todayShown.toFloat() / snapshot.dailyGoal.toFloat()).coerceIn(0f, 1f)
@@ -172,9 +193,9 @@ fun FloatingBarContent(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .shadow(elevation = 6.dp, shape = RoundedCornerShape(22.dp), clip = false)
-            .clip(RoundedCornerShape(22.dp))
+            .height(barHeightDp)
+            .shadow(elevation = 6.dp, shape = RoundedCornerShape(barHeightDp / 2), clip = false)
+            .clip(RoundedCornerShape(barHeightDp / 2))
             .background(gradient),
     ) {
         Row(
@@ -212,7 +233,6 @@ fun FloatingBarContent(
                             var lastRawDx = 0f
                             var lastRawDy = 0f
 
-                            // Real stationary long-press timer (fires even if no MOVE events arrive)
                             val longPressJob = gestureScope.launch {
                                 delay(450L)
                                 if (!dragging && kotlin.math.hypot(lastRawDx.toDouble(), lastRawDy.toDouble()) <= touchSlop) {
@@ -247,7 +267,14 @@ fun FloatingBarContent(
                                                     wasDragging = dragging,
                                                 )
                                             ) {
-                                                GestureOutcome.TAP -> latestOnTap()
+                                                GestureOutcome.TAP -> {
+                                                    if (latestHideTrans && !transPeeked && !latestIsExpanded) {
+                                                        transPeeked = true
+                                                        if (latestTapToSpeak) latestOnSpeak?.invoke()
+                                                    } else {
+                                                        latestOnTap()
+                                                    }
+                                                }
                                                 GestureOutcome.SWIPE_NEXT -> {
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     latestOnSwipeNext()
@@ -276,6 +303,7 @@ fun FloatingBarContent(
                                                 elapsedMs = elapsed,
                                                 touchSlopPx = touchSlop,
                                                 startedOnHandle = startedOnHandle,
+                                                lockPosition = latestLockPosition,
                                             )
                                         ) {
                                             dragging = true
@@ -307,12 +335,21 @@ fun FloatingBarContent(
                         .background(Color.White.copy(alpha = 0.22f)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = "Aa",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    if (settings.lockPosition) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = "已锁定位置",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    } else {
+                        Text(
+                            text = "Aa",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(8.dp))
@@ -324,39 +361,34 @@ fun FloatingBarContent(
                         .clip(RoundedCornerShape(8.dp)),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    val toast = snapshot.toastMessage
-                    if (toast != null) {
+                    // Always keep word text mounted so transient toast overlays never reset marquee scroll position
+                    val word = snapshot.currentWord
+                    if (word == null) {
                         Text(
-                            text = toast,
-                            color = Color.White,
-                            fontSize = (settings.fontSizeSp - 1).coerceAtLeast(12).sp,
-                            fontWeight = FontWeight.Medium,
+                            text = "当前词库为空，请在词库页选择或导入",
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.align(Alignment.Center),
                         )
                     } else {
-                        val word = snapshot.currentWord
-                        if (word == null) {
-                            Text(
-                                text = "当前词库为空，请在词库页选择或导入",
-                                color = Color.White.copy(alpha = 0.9f),
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        } else {
-                            val displayAnnotated = remember(word.id, settings.hidePron, settings.accent) {
-                                buildAnnotatedString {
-                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
-                                        append(word.word)
+                        val maskTrans = settings.hideTrans && !transPeeked && !isExpanded
+                        val displayAnnotated = remember(word.id, settings.hidePron, settings.accent, maskTrans) {
+                            buildAnnotatedString {
+                                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Color.White)) {
+                                    append(word.word)
+                                }
+                                val ph = word.primaryPhonetic(preferUk = settings.accent == Accent.UK)
+                                if (!settings.hidePron && ph.isNotBlank()) {
+                                    withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = Color.White.copy(alpha = 0.78f))) {
+                                        append("  /$ph/")
                                     }
-                                    val ph = word.primaryPhonetic(preferUk = settings.accent == Accent.UK)
-                                    if (!settings.hidePron && ph.isNotBlank()) {
-                                        withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = Color.White.copy(alpha = 0.78f))) {
-                                            append("  /$ph/")
-                                        }
+                                }
+                                if (maskTrans) {
+                                    withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = Color.White.copy(alpha = 0.65f))) {
+                                        append("  · 点按揭晓释义")
                                     }
+                                } else {
                                     val tr = word.summaryTrans()
                                     if (tr.isNotBlank()) {
                                         withStyle(SpanStyle(fontWeight = FontWeight.Normal, color = Color.White.copy(alpha = 0.95f))) {
@@ -365,23 +397,64 @@ fun FloatingBarContent(
                                     }
                                 }
                             }
+                        }
 
-                            if (settings.displayMode == DisplayMode.FLASH) {
+                        if (settings.displayMode == DisplayMode.FLASH) {
+                            FlashWordText(
+                                text = displayAnnotated,
+                                wordKey = word.id,
+                                fontSizeSp = settings.fontSizeSp,
+                                running = !snapshot.isPaused && !isExpanded && isScreenInteractive,
+                            )
+                        } else {
+                            MarqueeWordText(
+                                text = displayAnnotated,
+                                wordKey = word.id,
+                                fontSizeSp = settings.fontSizeSp,
+                                speedDpPerSec = settings.scrollSpeedDp,
+                                running = !snapshot.isPaused && !isExpanded && isScreenInteractive,
+                                onCycleCompleted = {
+                                    if (autoAdvance) {
+                                        latestAutoNext()
+                                    }
+                                },
+                            )
+                        }
+                    }
+
+                    // Overlay toast pill without unmounting underlying marquee
+                    val toast = snapshot.toastMessage
+                    if (toast != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(palette.start.copy(alpha = 0.96f))
+                                .padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                text = toast,
+                                color = Color.White,
+                                fontSize = (settings.fontSizeSp - 1).coerceAtLeast(12).sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (toastShowsUndo) {
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = displayAnnotated,
-                                    fontSize = settings.fontSizeSp.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.align(Alignment.Center),
-                                )
-                            } else {
-                                MarqueeWordText(
-                                    text = displayAnnotated,
-                                    wordKey = word.id,
-                                    fontSizeSp = settings.fontSizeSp,
-                                    speedDpPerSec = settings.scrollSpeedDp,
-                                    running = !snapshot.isPaused && !isExpanded && isScreenInteractive,
-                                    onCycleCompleted = { latestOnNext() },
+                                    text = "撤回",
+                                    color = Color(0xFFFFE082),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.White.copy(alpha = 0.18f))
+                                        .clickable { onUndoMark?.invoke() }
+                                        .padding(horizontal = 7.dp, vertical = 2.dp),
                                 )
                             }
                         }
@@ -406,6 +479,9 @@ fun FloatingBarContent(
                 }
                 if (btns.showNext) {
                     BarIconButton(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "下一个", onClick = onNext)
+                }
+                if (btns.showSpeak && !settings.hidePron && onSpeak != null) {
+                    BarIconButton(Icons.AutoMirrored.Rounded.VolumeUp, "朗读", onClick = onSpeak)
                 }
                 if (btns.showKnown) {
                     BarIconButton(
@@ -460,9 +536,13 @@ fun FloatingBarContent(
     }
 }
 
+/**
+ * Pure GPU-layer marquee: reads offsetPx inside placeWithLayer's GraphicsLayerScope so Compose
+ * never runs layout/measure passes per frame (dramatically lower CPU/battery usage at 60-120Hz).
+ */
 @Composable
 private fun MarqueeWordText(
-    text: androidx.compose.ui.text.AnnotatedString,
+    text: AnnotatedString,
     wordKey: Long,
     fontSizeSp: Int,
     speedDpPerSec: Int,
@@ -478,10 +558,16 @@ private fun MarqueeWordText(
 
     LaunchedEffect(wordKey, viewportWidthPx, textWidthPx, running, speedPxPerSec) {
         if (viewportWidthPx <= 0 || textWidthPx <= 0) return@LaunchedEffect
+        if (!running) {
+            // Keep word visible from left edge whenever paused or rendered as a static preview
+            if (offsetPx.isNaN() || offsetPx >= viewportWidthPx.toFloat() || offsetPx <= -textWidthPx.toFloat()) {
+                offsetPx = 0f
+            }
+            return@LaunchedEffect
+        }
         if (offsetPx.isNaN()) {
             offsetPx = viewportWidthPx.toFloat()
         }
-        if (!running) return@LaunchedEffect
 
         var lastFrameNanos = 0L
         while (true) {
@@ -506,24 +592,101 @@ private fun MarqueeWordText(
             .onSizeChanged { viewportWidthPx = it.width },
         contentAlignment = Alignment.CenterStart,
     ) {
-        SubcomposeLayout { constraints ->
-            val placeable = subcompose("marquee_text") {
+        Layout(
+            content = {
                 Text(
                     text = text,
                     fontSize = fontSizeSp.sp,
                     maxLines = 1,
                     softWrap = false,
                 )
-            }.first().measure(Constraints(maxWidth = Constraints.Infinity, maxHeight = constraints.maxHeight))
-
+            },
+        ) { measurables, constraints ->
+            val placeable = measurables.first().measure(
+                Constraints(maxWidth = Constraints.Infinity, maxHeight = constraints.maxHeight),
+            )
             if (textWidthPx != placeable.width) {
                 textWidthPx = placeable.width
             }
-
             layout(constraints.maxWidth, placeable.height) {
-                val tx = if (offsetPx.isNaN()) 0f else offsetPx
                 placeable.placeWithLayer(0, 0) {
-                    translationX = tx
+                    translationX = if (offsetPx.isNaN()) 0f else offsetPx
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Static centered text in FLASH mode when it fits; gently glides overflowing meanings via GPU layer
+ * so long translations are readable without ellipsis truncation.
+ */
+@Composable
+private fun FlashWordText(
+    text: AnnotatedString,
+    wordKey: Long,
+    fontSizeSp: Int,
+    running: Boolean,
+) {
+    val density = LocalDensity.current
+    val glideSpeedPx = with(density) { 36.dp.toPx() }
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+    var textWidthPx by remember { mutableIntStateOf(0) }
+    var offsetPx by remember(wordKey, text) { mutableFloatStateOf(0f) }
+
+    val overflowPx = (textWidthPx - viewportWidthPx).coerceAtLeast(0)
+
+    LaunchedEffect(wordKey, text, overflowPx, running) {
+        offsetPx = 0f
+        if (overflowPx <= 0 || !running) return@LaunchedEffect
+        while (true) {
+            delay(1200L)
+            var lastNanos = 0L
+            while (offsetPx > -overflowPx.toFloat()) {
+                withFrameNanos { nanos ->
+                    if (lastNanos != 0L) {
+                        val dt = ((nanos - lastNanos) / 1_000_000_000f).coerceAtMost(0.1f)
+                        offsetPx = (offsetPx - glideSpeedPx * dt).coerceAtLeast(-overflowPx.toFloat())
+                    }
+                    lastNanos = nanos
+                }
+            }
+            delay(1000L)
+            offsetPx = 0f
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .fillMaxHeight()
+            .onSizeChanged { viewportWidthPx = it.width },
+        contentAlignment = if (overflowPx > 0) Alignment.CenterStart else Alignment.Center,
+    ) {
+        Layout(
+            content = {
+                Text(
+                    text = text,
+                    fontSize = fontSizeSp.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            },
+        ) { measurables, constraints ->
+            val placeable = measurables.first().measure(
+                Constraints(maxWidth = Constraints.Infinity, maxHeight = constraints.maxHeight),
+            )
+            if (textWidthPx != placeable.width) {
+                textWidthPx = placeable.width
+            }
+            val layoutWidth = if (placeable.width <= constraints.maxWidth) {
+                placeable.width
+            } else {
+                constraints.maxWidth
+            }
+            layout(layoutWidth, placeable.height) {
+                placeable.placeWithLayer(0, 0) {
+                    translationX = offsetPx
                 }
             }
         }
@@ -534,16 +697,16 @@ private fun MarqueeWordText(
 private fun BarIconButton(
     icon: ImageVector,
     desc: String,
-    tint: Color = Color.White.copy(alpha = 0.85f),
+    tint: Color = Color.White.copy(alpha = 0.88f),
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
-            .size(28.dp)
+            .size(30.dp)
             .clip(CircleShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = null,
+                indication = ripple(bounded = false, radius = 15.dp, color = Color.White),
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,

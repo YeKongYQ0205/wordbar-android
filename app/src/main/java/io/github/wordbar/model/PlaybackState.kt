@@ -11,5 +11,6 @@ data class PlaybackSnapshot(
     val dailyGoal: Int = 50,
     val isPaused: Boolean = false,
     val isOverlayRunning: Boolean = false,
+    val canUndoMark: Boolean = false,
     val toastMessage: String? = null,
 )

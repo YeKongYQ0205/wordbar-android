@@ -31,6 +31,9 @@ interface UserDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertProgressBatch(entities: List<WordProgressEntity>)
 
+    @Query("DELETE FROM word_progress WHERE word_lower = :wordLower")
+    suspend fun deleteProgress(wordLower: String)
+
     @Query("DELETE FROM word_progress")
     suspend fun clearProgress()
 
@@ -74,6 +77,18 @@ interface UserDao {
     @Query("SELECT * FROM custom_words WHERE id = :rawId LIMIT 1")
     suspend fun getCustomWordById(rawId: Long): CustomWordEntity?
 
+    @Query("SELECT * FROM custom_words WHERE id IN (:rawIds)")
+    suspend fun getCustomWordsByIds(rawIds: List<Long>): List<CustomWordEntity>
+
+    @Query("SELECT * FROM custom_words WHERE dict_key = :dictKey ORDER BY seq_index ASC LIMIT :limit OFFSET :offset")
+    suspend fun getCustomWordsPaged(dictKey: String, limit: Int, offset: Int): List<CustomWordEntity>
+
+    @Query("SELECT * FROM custom_words WHERE dict_key = :dictKey ORDER BY seq_index ASC")
+    suspend fun getAllCustomWordsForBook(dictKey: String): List<CustomWordEntity>
+
+    @Query("UPDATE custom_books SET name = :newName WHERE dict_key = :dictKey")
+    suspend fun renameCustomBook(dictKey: String, newName: String)
+
     @Query("SELECT word_lower FROM custom_words WHERE dict_key = :dictKey")
     suspend fun getCustomWordLowers(dictKey: String): List<String>
 
@@ -90,16 +105,27 @@ interface UserDao {
         """
         SELECT * FROM custom_words
         WHERE (:dictKey IS NULL OR dict_key = :dictKey)
-          AND (word_lower LIKE :prefix || '%' OR trans_json LIKE '%' || :query || '%')
-        ORDER BY CASE WHEN word_lower LIKE :prefix || '%' THEN 0 ELSE 1 END, seq_index ASC
+          AND (
+            word_lower LIKE '%' || :escapedLower || '%' ESCAPE '\'
+            OR trans_json LIKE '%' || :escapedRaw || '%' ESCAPE '\'
+          )
+        ORDER BY
+          CASE
+            WHEN word_lower = :rawLower THEN 0
+            WHEN word_lower LIKE :escapedLower || '%' ESCAPE '\' THEN 1
+            WHEN word_lower LIKE '%' || :escapedLower || '%' ESCAPE '\' THEN 2
+            ELSE 3
+          END,
+          seq_index ASC
         LIMIT :limit
         """,
     )
     suspend fun searchCustomWords(
         dictKey: String?,
-        prefix: String,
-        query: String,
-        limit: Int = 50,
+        rawLower: String,
+        escapedLower: String,
+        escapedRaw: String,
+        limit: Int = 100,
     ): List<CustomWordEntity>
 
     @Query("DELETE FROM custom_words WHERE dict_key = :dictKey")

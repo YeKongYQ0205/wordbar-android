@@ -12,16 +12,36 @@ import kotlinx.coroutines.launch
 class DebouncedWidgetSyncBridge(
     private val scope: CoroutineScope,
     private val debounceMs: Long = 150L,
+    private val backgroundThrottleMs: Long = 30_000L,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val performSync: suspend () -> Unit,
 ) : WidgetSyncBridge {
 
     private var pendingJob: Job? = null
+    private var pendingUrgent: Boolean = false
+    private var lastSyncMillis: Long = Long.MIN_VALUE
 
-    override fun requestSync() {
+    override fun requestSync(urgent: Boolean) {
         synchronized(this) {
+            if (!urgent && pendingUrgent && pendingJob?.isActive == true) {
+                return
+            }
+            val now = clockMillis()
+            val delayMs = if (urgent) {
+                debounceMs
+            } else {
+                val elapsed = if (lastSyncMillis == Long.MIN_VALUE) backgroundThrottleMs else (now - lastSyncMillis).coerceAtLeast(0L)
+                val remaining = (backgroundThrottleMs - elapsed).coerceAtLeast(0L)
+                maxOf(debounceMs, remaining)
+            }
             pendingJob?.cancel()
+            pendingUrgent = urgent
             pendingJob = scope.launch {
-                delay(debounceMs)
+                delay(delayMs)
+                synchronized(this@DebouncedWidgetSyncBridge) {
+                    pendingUrgent = false
+                    lastSyncMillis = clockMillis()
+                }
                 runCatching { performSync() }
             }
         }

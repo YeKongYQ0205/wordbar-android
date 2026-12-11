@@ -80,4 +80,13 @@ class SettingsClampTest {
         assertTrue(defaults.showDock)
         assertEquals(defaults, BarButtons.fromMask(defaults.toMask()))
     }
+
+    @Test
+    fun speechRateClampsAndSpeakButtonRoundTrips() {
+        assertEquals(0.60f, DisplaySettings(speechRate = 0.1f).clamped().speechRate, 0.0001f)
+        assertEquals(1.40f, DisplaySettings(speechRate = 3.0f).clamped().speechRate, 0.0001f)
+        val withSpeak = BarButtons.DEFAULT.copy(showSpeak = true)
+        assertEquals(withSpeak, BarButtons.fromMask(withSpeak.toMask()))
+        assertFalse(BarButtons.DEFAULT.showSpeak)
+    }
 }

@@ -1,6 +1,7 @@
 package io.github.wordbar.widget
 
 import android.content.Context
+import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -9,10 +10,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.background
@@ -61,6 +64,14 @@ private fun CardWidgetContent(
     val bgColor = palette.start.copy(alpha = settings.barOpacity.coerceIn(0.75f, 1.0f))
     val word = snapshot.currentWord
     val isFav = snapshot.currentProgress?.isFavorite == true
+    val wordParams = if (word != null) {
+        actionParametersOf(WidgetActionKeys.WORD_LOWER to word.wordLower)
+    } else {
+        actionParametersOf()
+    }
+    val openSettingsIntent = Intent(context, MainActivity::class.java).apply {
+        action = MainActivity.ACTION_OPEN_SETTINGS
+    }
 
     Column(
         modifier = GlanceModifier
@@ -85,14 +96,14 @@ private fun CardWidgetContent(
             )
             WidgetPillButton(
                 text = if (isFav) "★" else "☆",
-                onClick = actionRunCallback<ToggleFavoriteAction>(),
+                onClick = actionRunCallback<ToggleFavoriteAction>(wordParams),
             )
             if (!settings.hidePron) {
                 Spacer(modifier = GlanceModifier.width(4.dp))
                 WidgetPillButton(text = "🔊", onClick = actionRunCallback<SpeakWordAction>())
             }
             Spacer(modifier = GlanceModifier.width(4.dp))
-            WidgetPillButton(text = "⚙", onClick = actionStartActivity<MainActivity>())
+            WidgetPillButton(text = "⚙", onClick = actionStartActivity(openSettingsIntent))
         }
 
         Spacer(modifier = GlanceModifier.height(6.dp))
@@ -132,12 +143,12 @@ private fun CardWidgetContent(
                 }
                 Spacer(modifier = GlanceModifier.height(3.dp))
                 Text(
-                    text = word.summaryTrans(),
+                    text = if (settings.hideTrans) "自测模式：轻点打开应用查看释义" else word.summaryTrans(),
                     style = TextStyle(color = ColorProvider(Color.White.copy(alpha = 0.96f)), fontSize = 13.5.sp),
                     maxLines = 2,
                 )
                 val previewSent = word.sentences.firstOrNull()?.en ?: word.exams.firstOrNull()?.en
-                if (!previewSent.isNullOrBlank()) {
+                if (!settings.hideTrans && !previewSent.isNullOrBlank()) {
                     Spacer(modifier = GlanceModifier.height(4.dp))
                     Text(
                         text = previewSent,
@@ -150,27 +161,33 @@ private fun CardWidgetContent(
 
         Spacer(modifier = GlanceModifier.height(6.dp))
 
-        // Bottom controls
+        // Bottom controls: Prev / Known / Unknown / Next
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CardFooterPill(
-                text = "‹ 上一个",
+                text = "‹",
                 onClick = actionRunCallback<PrevWordAction>(),
-                modifier = GlanceModifier.defaultWeight(),
+                modifier = GlanceModifier.width(38.dp),
             )
-            Spacer(modifier = GlanceModifier.width(6.dp))
+            Spacer(modifier = GlanceModifier.width(5.dp))
             CardFooterPill(
                 text = "✓ 认识",
-                onClick = actionRunCallback<MarkKnownAction>(),
+                onClick = actionRunCallback<MarkKnownAction>(wordParams),
                 modifier = GlanceModifier.defaultWeight(),
             )
-            Spacer(modifier = GlanceModifier.width(6.dp))
+            Spacer(modifier = GlanceModifier.width(5.dp))
             CardFooterPill(
-                text = "下一个 ›",
-                onClick = actionRunCallback<NextWordAction>(),
+                text = "✗ 不熟",
+                onClick = actionRunCallback<MarkUnknownAction>(wordParams),
                 modifier = GlanceModifier.defaultWeight(),
+            )
+            Spacer(modifier = GlanceModifier.width(5.dp))
+            CardFooterPill(
+                text = "›",
+                onClick = actionRunCallback<NextWordAction>(),
+                modifier = GlanceModifier.width(38.dp),
             )
         }
     }

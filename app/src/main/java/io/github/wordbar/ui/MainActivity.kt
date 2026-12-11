@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
                 ACTION_SHORTCUT_FAVORITES,
                 ACTION_SHORTCUT_STATS,
                 ACTION_RESUME_OVERLAY,
+                ACTION_OPEN_SETTINGS,
             )
         ) {
             pendingRouteState.value = targetRoute
@@ -156,12 +157,14 @@ class MainActivity : ComponentActivity() {
                 MainTab.DICTS.route
             }
             ACTION_SHORTCUT_STATS -> MainTab.STATS.route
+            ACTION_OPEN_SETTINGS -> MainTab.SETTINGS.route
             else -> MainTab.HOME.route
         }
     }
 
     companion object {
         const val ACTION_RESUME_OVERLAY = "io.github.wordbar.ACTION_RESUME_OVERLAY"
+        const val ACTION_OPEN_SETTINGS = "io.github.wordbar.ACTION_OPEN_SETTINGS"
         const val ACTION_SHORTCUT_TOGGLE_OVERLAY = "io.github.wordbar.SHORTCUT_TOGGLE_OVERLAY"
         const val ACTION_SHORTCUT_FAVORITES = "io.github.wordbar.SHORTCUT_FAVORITES"
         const val ACTION_SHORTCUT_STATS = "io.github.wordbar.SHORTCUT_STATS"

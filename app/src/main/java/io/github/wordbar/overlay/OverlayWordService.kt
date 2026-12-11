@@ -1,6 +1,7 @@
 package io.github.wordbar.overlay
 
 import android.app.ForegroundServiceStartNotAllowedException
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -32,9 +33,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class OverlayWordService : Service() {
+
+    private data class NotificationRenderKey(
+        val wordId: Long?,
+        val dictName: String,
+        val todayShown: Int,
+        val dailyGoal: Int,
+        val isPaused: Boolean,
+        val overlayVisible: Boolean,
+    )
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var coordinator: WordPlaybackCoordinator
@@ -43,12 +55,12 @@ class OverlayWordService : Service() {
     private val overlayModeState = mutableStateOf(OverlayDisplayMode.BAR)
     private val dockSideState = mutableStateOf(DockSide.RIGHT)
     private val expandUpwardState = mutableStateOf(false)
-    private val quickMenuState = mutableStateOf(false)
     private val screenInteractiveState = mutableStateOf(true)
+    private val keyguardLockedState = mutableStateOf(false)
+    private val overlayVisibleState = mutableStateOf(true)
 
     private var autoDockedByLandscape = false
     private var screenReceiver: ScreenStateReceiver? = null
-    private var overlayVisible = true
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -56,14 +68,17 @@ class OverlayWordService : Service() {
         super.onCreate()
         coordinator = (application as WordBarApplication).container.coordinator
         windowController = OverlayWindowController(this) {
-            collapseCard()
+            collapseToBar()
         }
 
         val pm = getSystemService(PowerManager::class.java)
+        val km = getSystemService(KeyguardManager::class.java)
         screenInteractiveState.value = pm?.isInteractive ?: true
+        keyguardLockedState.value = km?.isKeyguardLocked ?: false
 
-        screenReceiver = ScreenStateReceiver { interactive ->
+        screenReceiver = ScreenStateReceiver { interactive, locked ->
             screenInteractiveState.value = interactive
+            keyguardLockedState.value = locked
         }.also { receiver ->
             ContextCompat.registerReceiver(
                 this,
@@ -82,8 +97,9 @@ class OverlayWordService : Service() {
             }
             ACTION_TOGGLE_VISIBILITY -> {
                 if (windowController.isAttached) {
-                    overlayVisible = !overlayVisible
-                    windowController.setVisible(overlayVisible)
+                    val nextVisible = !overlayVisibleState.value
+                    overlayVisibleState.value = nextVisible
+                    windowController.setVisible(nextVisible)
                     updateNotification(coordinator.snapshot.value)
                 }
                 return START_NOT_STICKY
@@ -94,7 +110,9 @@ class OverlayWordService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_NEXT_WORD -> {
-                serviceScope.launch { coordinator.nextWord(countAsShown = true) }
+                serviceScope.launch {
+                    coordinator.nextWord(countAsShown = true, allowAutoSpeak = overlayVisibleState.value, syncWidgetImmediately = true)
+                }
                 return START_NOT_STICKY
             }
             ACTION_SPEAK -> {
@@ -103,8 +121,6 @@ class OverlayWordService : Service() {
             }
         }
 
-        // Always enter foreground safely before checking overlay permission or stopping,
-        // preventing ForegroundServiceDidNotStartInTimeException and catching Android 15+ FGS blocks.
         if (!startForegroundSafely(coordinator.snapshot.value)) {
             stopSelf()
             return START_NOT_STICKY
@@ -123,12 +139,11 @@ class OverlayWordService : Service() {
                 observeStateUpdates()
             }
         } else {
-            overlayVisible = true
+            overlayVisibleState.value = true
             windowController.setVisible(true)
             updateNotification(coordinator.snapshot.value)
         }
 
-        // START_NOT_STICKY avoids unexempted background LMK restarts throwing ForegroundServiceStartNotAllowedException on Android 15+
         return START_NOT_STICKY
     }
 
@@ -141,6 +156,9 @@ class OverlayWordService : Service() {
         ) {
             val snap by coordinator.snapshot.collectAsState()
             val settings by coordinator.settings.collectAsState()
+            val isRenderingActive = overlayVisibleState.value &&
+                screenInteractiveState.value &&
+                !keyguardLockedState.value
 
             OverlayRoot(
                 snapshot = snap,
@@ -148,25 +166,29 @@ class OverlayWordService : Service() {
                 mode = overlayModeState.value,
                 dockSide = dockSideState.value,
                 expandUpward = expandUpwardState.value,
-                showQuickMenu = quickMenuState.value,
-                isScreenInteractive = screenInteractiveState.value,
+                isScreenInteractive = isRenderingActive,
                 onTapBar = {
-                    quickMenuState.value = false
+                    if (overlayModeState.value == OverlayDisplayMode.QUICK_MENU) {
+                        collapseToBar()
+                        return@OverlayRoot
+                    }
                     if (settings.tapToSpeak && overlayModeState.value == OverlayDisplayMode.BAR) {
                         coordinator.speakCurrent()
                     }
                     if (overlayModeState.value == OverlayDisplayMode.EXPANDED) {
-                        collapseCard()
+                        collapseToBar()
                     } else {
                         expandCard()
                     }
                 },
                 onLongPressBar = {
                     if (overlayModeState.value == OverlayDisplayMode.BAR) {
-                        quickMenuState.value = !quickMenuState.value
+                        openQuickMenu()
+                    } else if (overlayModeState.value == OverlayDisplayMode.QUICK_MENU) {
+                        collapseToBar()
                     }
                 },
-                onDismissQuickMenu = { quickMenuState.value = false },
+                onDismissQuickMenu = { collapseToBar() },
                 onSwitchDisplayMode = {
                     serviceScope.launch {
                         coordinator.updateSettings { cur ->
@@ -180,7 +202,30 @@ class OverlayWordService : Service() {
                         }
                     }
                 },
-                onSwipeNext = { serviceScope.launch { coordinator.nextWord(countAsShown = true) } },
+                onToggleHideTrans = {
+                    serviceScope.launch {
+                        coordinator.updateSettings { cur -> cur.copy(hideTrans = !cur.hideTrans) }
+                    }
+                },
+                onToggleLockPosition = {
+                    serviceScope.launch {
+                        coordinator.updateSettings { cur -> cur.copy(lockPosition = !cur.lockPosition) }
+                    }
+                },
+                onAutoAdvanceNext = {
+                    serviceScope.launch {
+                        coordinator.nextWord(
+                            countAsShown = true,
+                            allowAutoSpeak = isRenderingActive,
+                            syncWidgetImmediately = false,
+                        )
+                    }
+                },
+                onSwipeNext = {
+                    serviceScope.launch {
+                        coordinator.nextWord(countAsShown = true, allowAutoSpeak = true, syncWidgetImmediately = true)
+                    }
+                },
                 onSwipePrev = { serviceScope.launch { coordinator.prevWord() } },
                 onDragStart = { windowController.currentPosition() },
                 onReadRawTouch = { windowController.currentRawTouch() },
@@ -206,8 +251,13 @@ class OverlayWordService : Service() {
                 },
                 onPrev = { serviceScope.launch { coordinator.prevWord() } },
                 onTogglePause = { coordinator.togglePaused() },
-                onNext = { serviceScope.launch { coordinator.nextWord(countAsShown = true) } },
+                onNext = {
+                    serviceScope.launch {
+                        coordinator.nextWord(countAsShown = true, allowAutoSpeak = true, syncWidgetImmediately = true)
+                    }
+                },
                 onSpeak = { accent -> coordinator.speakCurrent(accentOverride = accent) },
+                onSpeakText = { text -> coordinator.speakText(text) },
                 onMarkKnown = {
                     val w = snap.currentWord?.wordLower ?: return@OverlayRoot
                     serviceScope.launch { coordinator.markMasteryAndNext(w, MasteryStatus.KNOWN) }
@@ -216,15 +266,23 @@ class OverlayWordService : Service() {
                     val w = snap.currentWord?.wordLower ?: return@OverlayRoot
                     serviceScope.launch { coordinator.markMasteryAndNext(w, MasteryStatus.UNKNOWN) }
                 },
+                onResetMastery = {
+                    val w = snap.currentWord?.wordLower ?: return@OverlayRoot
+                    serviceScope.launch { coordinator.markMastery(w, MasteryStatus.NEW) }
+                },
+                onUndoMark = {
+                    serviceScope.launch { coordinator.undoLastMark() }
+                },
                 onToggleFavorite = {
                     val w = snap.currentWord?.wordLower ?: return@OverlayRoot
                     serviceScope.launch { coordinator.toggleFavorite(w) }
                 },
-                onOpenSettings = { openMainApp() },
+                onOpenSettings = { openSettingsScreen() },
                 onDockToEdge = {
                     autoDockedByLandscape = false
                     windowController.setMode(OverlayDisplayMode.EDGE_DOCKED, dockSideState.value)
                     overlayModeState.value = OverlayDisplayMode.EDGE_DOCKED
+                    expandUpwardState.value = false
                 },
                 onToastConsumed = { coordinator.clearToast() },
             )
@@ -239,25 +297,46 @@ class OverlayWordService : Service() {
 
     private fun observeStateUpdates() {
         serviceScope.launch {
-            coordinator.snapshot.collectLatest { snap ->
-                updateNotification(snap)
-            }
+            coordinator.snapshot
+                .map { snap ->
+                    NotificationRenderKey(
+                        wordId = snap.currentWord?.id,
+                        dictName = snap.dictName,
+                        todayShown = snap.todayShown,
+                        dailyGoal = snap.dailyGoal,
+                        isPaused = snap.isPaused,
+                        overlayVisible = overlayVisibleState.value,
+                    )
+                }
+                .distinctUntilChanged()
+                .collectLatest {
+                    updateNotification(coordinator.snapshot.value)
+                }
         }
         serviceScope.launch {
-            coordinator.settings.collectLatest { cfg ->
-                windowController.updateWidthFraction(cfg.barWidthFraction)
-            }
+            coordinator.settings
+                .map { it.barWidthFraction }
+                .distinctUntilChanged()
+                .collectLatest { frac ->
+                    windowController.updateWidthFraction(frac)
+                }
         }
     }
 
+    private fun openQuickMenu() {
+        windowController.setMode(OverlayDisplayMode.QUICK_MENU)
+        expandUpwardState.value = windowController.expandUpward
+        overlayModeState.value = OverlayDisplayMode.QUICK_MENU
+    }
+
     private fun expandCard() {
-        quickMenuState.value = false
         windowController.setMode(OverlayDisplayMode.EXPANDED)
         expandUpwardState.value = windowController.expandUpward
         overlayModeState.value = OverlayDisplayMode.EXPANDED
     }
 
-    private fun collapseCard() {
+    private fun collapseToBar() {
+        if (overlayModeState.value == OverlayDisplayMode.BAR) return
         windowController.setMode(OverlayDisplayMode.BAR)
         expandUpwardState.value = false
         overlayModeState.value = OverlayDisplayMode.BAR
@@ -272,10 +351,12 @@ class OverlayWordService : Service() {
             autoDockedByLandscape = true
             windowController.setMode(OverlayDisplayMode.EDGE_DOCKED, dockSideState.value)
             overlayModeState.value = OverlayDisplayMode.EDGE_DOCKED
+            expandUpwardState.value = false
         } else if (!isLandscape && autoDockedByLandscape && overlayModeState.value == OverlayDisplayMode.EDGE_DOCKED) {
             autoDockedByLandscape = false
             windowController.setMode(OverlayDisplayMode.BAR)
             overlayModeState.value = OverlayDisplayMode.BAR
+            expandUpwardState.value = false
         } else {
             windowController.reclampForDisplayChange()
         }
@@ -286,15 +367,18 @@ class OverlayWordService : Service() {
         screenReceiver = null
         windowController.detach()
         coordinator.setOverlayRunning(false)
+        (application as WordBarApplication).container.widgetSyncBridge.requestSync(urgent = true)
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    private fun openMainApp() {
-        val launch = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+    private fun openSettingsScreen() {
+        collapseToBar()
+        val intent = Intent(this, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_OPEN_SETTINGS
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        } ?: return
-        runCatching { startActivity(launch) }
+        }
+        runCatching { startActivity(intent) }
     }
 
     private fun startForegroundSafely(snapshot: PlaybackSnapshot): Boolean {
@@ -347,7 +431,7 @@ class OverlayWordService : Service() {
             .setSilent(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
-            .addAction(0, if (overlayVisible) "隐藏" else "显示", toggleVisPi)
+            .addAction(0, if (overlayVisibleState.value) "隐藏" else "显示", toggleVisPi)
             .addAction(0, if (snapshot.isPaused) "继续" else "暂停", pausePi)
             .addAction(0, "下一个", nextPi)
             .build()
@@ -374,10 +458,6 @@ class OverlayWordService : Service() {
         const val ACTION_NEXT_WORD = "io.github.wordbar.ACTION_NEXT_WORD"
         const val ACTION_SPEAK = "io.github.wordbar.ACTION_SPEAK"
 
-        /**
-         * Safely starts the overlay foreground service.
-         * On Android 12+/15+, catches ForegroundServiceStartNotAllowedException and posts a tap-to-resume notification.
-         */
         fun startSafely(context: Context): Boolean {
             if (!Settings.canDrawOverlays(context)) return false
             val intent = Intent(context, OverlayWordService::class.java).setAction(ACTION_START)
@@ -397,10 +477,6 @@ class OverlayWordService : Service() {
             context.stopService(intent)
         }
 
-        /**
-         * Routes through MainActivity (ACTION_RESUME_OVERLAY) so tapping the notification is always
-         * foreground-exempt and safely verifies overlay permission before calling startForegroundService.
-         */
         fun postResumeReminderNotification(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             val resumeIntent = Intent(context, MainActivity::class.java).apply {

@@ -22,7 +22,7 @@ enum class TtsAvailability {
 
 interface SpeechEngine {
     val availability: StateFlow<TtsAvailability>
-    fun speak(text: String, accent: Accent, duckAudio: Boolean)
+    fun speak(text: String, accent: Accent, duckAudio: Boolean, speechRate: Float = 0.92f)
     fun stop()
     fun release()
 }
@@ -30,6 +30,13 @@ interface SpeechEngine {
 class AndroidSpeechEngine(
     context: Context,
 ) : SpeechEngine {
+
+    private data class PendingSpeak(
+        val text: String,
+        val accent: Accent,
+        val duckAudio: Boolean,
+        val speechRate: Float,
+    )
 
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -41,19 +48,23 @@ class AndroidSpeechEngine(
     @Volatile
     private var initialized = false
     @Volatile
-    private var pendingSpeak: Triple<String, Accent, Boolean>? = null
+    private var pendingSpeak: PendingSpeak? = null
     @Volatile
     private var currentFocusRequest: AudioFocusRequest? = null
     @Volatile
     private var activeUtteranceId: String? = null
     private val utteranceCounter = AtomicInteger(0)
 
+    private fun buildAudioAttributes(): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
     private fun ensureInit() {
         if (tts != null) return
         synchronized(this) {
             if (tts != null) return
             runCatching {
-                // Capture via array holder so synchronous onInit callbacks never observe a null tts field
                 val holder = arrayOfNulls<TextToSpeech>(1)
                 var syncInitStatus: Int? = null
                 val created = TextToSpeech(appContext) { status ->
@@ -81,6 +92,7 @@ class AndroidSpeechEngine(
             return
         }
         initialized = true
+        runCatching { engine.setAudioAttributes(buildAudioAttributes()) }
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
             override fun onDone(utteranceId: String?) {
@@ -101,7 +113,7 @@ class AndroidSpeechEngine(
         val pending = pendingSpeak
         pendingSpeak = null
         if (pending != null && hasEnglish) {
-            speakInternal(pending.first, pending.second, pending.third)
+            speakInternal(pending.text, pending.accent, pending.duckAudio, pending.speechRate)
         }
     }
 
@@ -130,19 +142,19 @@ class AndroidSpeechEngine(
         }
     }
 
-    override fun speak(text: String, accent: Accent, duckAudio: Boolean) {
+    override fun speak(text: String, accent: Accent, duckAudio: Boolean, speechRate: Float) {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
         ensureInit()
         if (!initialized) {
-            pendingSpeak = Triple(cleaned, accent, duckAudio)
+            pendingSpeak = PendingSpeak(cleaned, accent, duckAudio, speechRate)
             return
         }
         if (_availability.value != TtsAvailability.READY) return
-        speakInternal(cleaned, accent, duckAudio)
+        speakInternal(cleaned, accent, duckAudio, speechRate)
     }
 
-    private fun speakInternal(text: String, accent: Accent, duckAudio: Boolean) {
+    private fun speakInternal(text: String, accent: Accent, duckAudio: Boolean, speechRate: Float) {
         val engine = tts ?: return
         runCatching {
             val targetLocale = if (accent == Accent.UK) Locale.UK else Locale.US
@@ -153,13 +165,20 @@ class AndroidSpeechEngine(
                 else -> Locale.ENGLISH
             }
             engine.language = locale
-            engine.setSpeechRate(0.92f)
+            engine.setSpeechRate(speechRate.coerceIn(0.60f, 1.40f))
             val utteranceId = "wb_${utteranceCounter.incrementAndGet()}"
             activeUtteranceId = utteranceId
             if (duckAudio) {
                 requestDuckFocus()
             }
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            if (result != TextToSpeech.SUCCESS) {
+                activeUtteranceId = null
+                abandonFocus()
+            }
+        }.onFailure {
+            activeUtteranceId = null
+            abandonFocus()
         }
     }
 
@@ -167,12 +186,8 @@ class AndroidSpeechEngine(
         val am = audioManager ?: return
         synchronized(this) {
             currentFocusRequest?.let { runCatching { am.abandonAudioFocusRequest(it) } }
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
             val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                .setAudioAttributes(attrs)
+                .setAudioAttributes(buildAudioAttributes())
                 .setAcceptsDelayedFocusGain(false)
                 .setWillPauseWhenDucked(false)
                 .build()
