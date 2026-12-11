@@ -177,8 +177,34 @@ interface WordRepository {
         mode: RestoreMode,
         wordbooks: List<WordbookMeta> = emptyList(),
         wordbookEntries: Map<String, List<Pair<String, Long>>> = emptyMap(),
+        isLegacyWordbookFormat: Boolean = false,
     ) {
         restoreLearningData(progress, dailyStats, mode)
+    }
+    suspend fun restoreLearningData(
+        backup: FullBackupData,
+        mode: RestoreMode = RestoreMode.MERGE_LATEST,
+    ) {
+        val metas = backup.wordbooks.map { wb ->
+            WordbookMeta(
+                id = wb.id,
+                name = wb.name,
+                isDefault = wb.isDefault,
+                wordCount = wb.entries.size,
+                createdMillis = wb.createdMillis,
+            )
+        }
+        val entriesMap = backup.wordbooks.associate { wb ->
+            wb.id to wb.entries.map { it.wordLower to it.addedMillis }
+        }
+        restoreLearningData(
+            progress = backup.progress,
+            dailyStats = backup.dailyStats,
+            mode = mode,
+            wordbooks = metas,
+            wordbookEntries = entriesMap,
+            isLegacyWordbookFormat = backup.isLegacyWordbookFormat,
+        )
     }
     suspend fun resetAllLearningData()
     suspend fun saveCustomBook(dictKey: String, name: String, words: List<WordEntry>)
@@ -964,6 +990,7 @@ class RoomWordRepository(
             mode = mode,
             wordbooks = emptyList(),
             wordbookEntries = emptyMap(),
+            isLegacyWordbookFormat = true,
         )
     }
 
@@ -973,8 +1000,16 @@ class RoomWordRepository(
         mode: RestoreMode,
         wordbooks: List<WordbookMeta>,
         wordbookEntries: Map<String, List<Pair<String, Long>>>,
+        isLegacyWordbookFormat: Boolean,
     ) {
-        restoreLearningDataImpl(progress, dailyStats, mode, wordbooks, wordbookEntries)
+        restoreLearningDataImpl(
+            progress = progress,
+            dailyStats = dailyStats,
+            mode = mode,
+            wordbooks = wordbooks,
+            wordbookEntries = wordbookEntries,
+            isLegacyWordbookFormat = isLegacyWordbookFormat,
+        )
     }
 
     private suspend fun restoreLearningDataImpl(
@@ -983,6 +1018,7 @@ class RoomWordRepository(
         mode: RestoreMode,
         wordbooks: List<WordbookMeta>,
         wordbookEntries: Map<String, List<Pair<String, Long>>>,
+        isLegacyWordbookFormat: Boolean,
     ) {
         runInUserTransaction {
             ensureDefaultWordbookLocked()
@@ -994,7 +1030,7 @@ class RoomWordRepository(
                 val key = raw.wordLower.trim().lowercase()
                 if (key.isEmpty()) continue
                 if (raw.isFavorite) {
-                    val addedMillis = max(raw.learnedMillis, raw.lastUpdatedMillis)
+                    val addedMillis = max(raw.learnedMillis, raw.lastUpdatedMillis).coerceAtLeast(0L)
                     legacyFavoriteEntries.add(
                         WordbookEntryEntity(
                             bookId = WordbookIds.DEFAULT_VOCAB,
@@ -1007,7 +1043,7 @@ class RoomWordRepository(
                     ?: if (raw.mastery == MasteryStatus.KNOWN) millisToDateKey(raw.lastUpdatedMillis) else null
                 val learnedMillis = when {
                     raw.learnedMillis > 0L -> raw.learnedMillis
-                    learnedDate != null -> raw.lastUpdatedMillis
+                    learnedDate != null -> raw.lastUpdatedMillis.coerceAtLeast(0L)
                     else -> 0L
                 }
                 val seenCount = raw.seenCount.coerceAtLeast(0)
@@ -1038,22 +1074,23 @@ class RoomWordRepository(
 
             val finalProgress: List<WordProgress>
             val finalDaily: List<DailyStat>
-            val hasExplicitWordbookData = wordbooks.isNotEmpty() || wordbookEntries.isNotEmpty()
 
             if (mode == RestoreMode.OVERWRITE) {
                 userDao.resetAllLearningData()
-                if (hasExplicitWordbookData) {
+                if (isLegacyWordbookFormat) {
+                    userDao.deleteWordbookEntries(WordbookIds.DEFAULT_VOCAB)
+                } else {
                     userDao.clearAllWordbookEntries()
                     userDao.deleteNonDefaultWordbooks()
-                    ensureDefaultWordbookLocked()
                 }
-                finalProgress = mergeV2Progress(emptyList(), incomingProgress)
-                finalDaily = mergeV2DailyStats(emptyList(), incomingDaily)
+                ensureDefaultWordbookLocked()
+                finalProgress = BackupMerger.mergeProgress(emptyList(), incomingProgress)
+                finalDaily = BackupMerger.mergeDailyStats(emptyList(), incomingDaily)
             } else {
                 val localProgress = userDao.getAllProgress().map { it.toModel() }
                 val localDaily = userDao.getAllDailyStats().map { it.toModel() }
-                finalProgress = mergeV2Progress(localProgress, incomingProgress)
-                finalDaily = mergeV2DailyStats(localDaily, incomingDaily)
+                finalProgress = BackupMerger.mergeProgress(localProgress, incomingProgress)
+                finalDaily = BackupMerger.mergeDailyStats(localDaily, incomingDaily)
             }
 
             finalProgress.chunked(500).forEach { chunk ->
@@ -1063,7 +1100,7 @@ class RoomWordRepository(
                 userDao.upsertDailyStatBatch(chunk.map { it.toEntity() })
             }
 
-            restoreWordbooksAndEntries(wordbooks, wordbookEntries)
+            restoreWordbooksAndEntries(wordbooks, wordbookEntries, isLegacyWordbookFormat)
             if (legacyFavoriteEntries.isNotEmpty() && WordbookIds.DEFAULT_VOCAB !in wordbookEntries) {
                 legacyFavoriteEntries.chunked(500).forEach { chunk ->
                     userDao.upsertWordbookEntriesIgnore(chunk)
@@ -1075,6 +1112,7 @@ class RoomWordRepository(
     private suspend fun restoreWordbooksAndEntries(
         wordbooks: List<WordbookMeta>,
         wordbookEntries: Map<String, List<Pair<String, Long>>>,
+        isLegacyWordbookFormat: Boolean,
     ): Map<String, String> {
         val idRemap = HashMap<String, String>()
         if (wordbooks.isNotEmpty()) {
@@ -1088,6 +1126,7 @@ class RoomWordRepository(
                     idRemap[wb.id] = WordbookIds.DEFAULT_VOCAB
                     continue
                 }
+                if (isLegacyWordbookFormat) continue
                 val trimmedName = wb.name.trim()
                 if (wb.id.isBlank() || trimmedName.isEmpty()) continue
                 val existingById = byId[wb.id]
@@ -1104,7 +1143,7 @@ class RoomWordRepository(
                     id = wb.id,
                     name = trimmedName,
                     isDefault = false,
-                    createdMillis = wb.createdMillis,
+                    createdMillis = wb.createdMillis.coerceAtLeast(0L),
                     sortOrder = nextSort++,
                 )
                 userDao.insertWordbookIgnore(entity)
@@ -1115,25 +1154,44 @@ class RoomWordRepository(
         }
 
         if (wordbookEntries.isNotEmpty()) {
-            val validBookIds = userDao.getAllWordbooks().mapTo(HashSet()) { it.id }
-            val toInsert = mutableListOf<WordbookEntryEntity>()
+            val validBookIds = if (isLegacyWordbookFormat) {
+                setOf(WordbookIds.DEFAULT_VOCAB)
+            } else {
+                userDao.getAllWordbooks().mapTo(HashSet()) { it.id }
+            }
+            val dedupIncoming = LinkedHashMap<Pair<String, String>, Long>()
             for ((rawBookId, items) in wordbookEntries) {
                 val targetBookId = idRemap[rawBookId] ?: rawBookId
                 if (targetBookId !in validBookIds) continue
                 for ((rawWord, addedMillis) in items) {
                     val lower = rawWord.trim().lowercase()
                     if (lower.isEmpty()) continue
-                    toInsert.add(
-                        WordbookEntryEntity(
-                            bookId = targetBookId,
-                            wordLower = lower,
-                            addedMillis = addedMillis,
-                        ),
-                    )
+                    val cleanMillis = addedMillis.coerceAtLeast(0L)
+                    val key = targetBookId to lower
+                    val prev = dedupIncoming[key]
+                    dedupIncoming[key] = if (prev == null) cleanMillis else max(prev, cleanMillis)
                 }
             }
-            toInsert.chunked(500).forEach { chunk ->
-                userDao.upsertWordbookEntriesIgnore(chunk)
+            if (dedupIncoming.isNotEmpty()) {
+                val existingMillis = userDao.getAllWordbookEntries()
+                    .associate { (it.bookId to it.wordLower) to it.addedMillis }
+                val toInsert = mutableListOf<WordbookEntryEntity>()
+                for ((key, incomingAdded) in dedupIncoming) {
+                    val existingAdded = existingMillis[key]
+                    val entity = WordbookEntryEntity(
+                        bookId = key.first,
+                        wordLower = key.second,
+                        addedMillis = incomingAdded,
+                    )
+                    if (existingAdded == null) {
+                        toInsert.add(entity)
+                    } else if (incomingAdded > existingAdded) {
+                        userDao.upsertWordbookEntry(entity)
+                    }
+                }
+                toInsert.chunked(500).forEach { chunk ->
+                    userDao.upsertWordbookEntriesIgnore(chunk)
+                }
             }
         }
         return idRemap
@@ -1236,81 +1294,6 @@ class RoomWordRepository(
             resolved[lower]?.let { result.add(it) }
         }
         return result
-    }
-
-    private fun mergeV2Progress(
-        local: List<WordProgress>,
-        incoming: List<WordProgress>,
-    ): List<WordProgress> {
-        val merged = LinkedHashMap<String, WordProgress>(local.size + incoming.size)
-        for (item in local) {
-            merged[item.wordLower] = item
-        }
-        for (item in incoming) {
-            val existing = merged[item.wordLower]
-            if (existing == null) {
-                merged[item.wordLower] = item
-            } else {
-                val (winnerDate, winnerMillis) = pickEarlierLearned(
-                    existing.learnedDate,
-                    existing.learnedMillis,
-                    item.learnedDate,
-                    item.learnedMillis,
-                )
-                merged[item.wordLower] = existing.copy(
-                    learnedDate = winnerDate,
-                    learnedMillis = winnerMillis,
-                    lastReviewedMillis = max(existing.lastReviewedMillis, item.lastReviewedMillis),
-                    seenCount = max(existing.seenCount, item.seenCount),
-                )
-            }
-        }
-        return merged.values.toList()
-    }
-
-    private fun pickEarlierLearned(
-        dateA: String?,
-        millisA: Long,
-        dateB: String?,
-        millisB: Long,
-    ): Pair<String?, Long> {
-        val validA = !dateA.isNullOrBlank()
-        val validB = !dateB.isNullOrBlank()
-        return when {
-            validA && !validB -> dateA to millisA
-            !validA && validB -> dateB to millisB
-            !validA && !validB -> null to 0L
-            millisA > 0L && millisB > 0L -> if (millisA <= millisB) dateA to millisA else dateB to millisB
-            millisA > 0L -> dateA to millisA
-            millisB > 0L -> dateB to millisB
-            dateA!! <= dateB!! -> dateA to 0L
-            else -> dateB to 0L
-        }
-    }
-
-    private fun mergeV2DailyStats(
-        local: List<DailyStat>,
-        incoming: List<DailyStat>,
-    ): List<DailyStat> {
-        val merged = LinkedHashMap<String, DailyStat>(local.size + incoming.size)
-        for (stat in local) {
-            merged[stat.dateKey] = stat
-        }
-        for (stat in incoming) {
-            val existing = merged[stat.dateKey]
-            merged[stat.dateKey] = if (existing == null) {
-                stat
-            } else {
-                DailyStat(
-                    dateKey = stat.dateKey,
-                    shownCount = max(existing.shownCount, stat.shownCount),
-                    learnedCount = max(existing.learnedCount, stat.learnedCount),
-                    reviewedCount = max(existing.reviewedCount, stat.reviewedCount),
-                    studySeconds = max(existing.studySeconds, stat.studySeconds),
-                )
-            }
-        }
-        return merged.values.sortedBy { it.dateKey }
     }
 
     private fun millisToDateKey(millis: Long): String {

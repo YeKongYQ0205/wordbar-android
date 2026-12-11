@@ -1,12 +1,26 @@
 package io.github.wordbar.data
 
+import io.github.wordbar.model.BarButtons
 import io.github.wordbar.model.DailyStat
-import io.github.wordbar.model.MasteryStatus
+import io.github.wordbar.model.DisplaySettings
+import io.github.wordbar.model.StatsCalculator
+import io.github.wordbar.model.StudySessionMode
+import io.github.wordbar.model.ThemeMode
+import io.github.wordbar.model.ThemePreset
 import io.github.wordbar.model.WordProgress
+import io.github.wordbar.model.WordbookIds
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 class DictImporterExporterTest {
 
@@ -66,28 +80,166 @@ class DictImporterExporterTest {
     @Test
     fun exportsAndRestoresAndroidBackupLosslessly() {
         val progress = listOf(
-            WordProgress("absorb", MasteryStatus.KNOWN, isFavorite = true, seenCount = 4, unknownStreak = 0, lastUpdatedMillis = 1700000001L),
-            WordProgress("adapt", MasteryStatus.UNKNOWN, isFavorite = false, seenCount = 2, unknownStreak = 2, lastUpdatedMillis = 1700000002L),
+            WordProgress(
+                wordLower = "absorb",
+                learnedDate = "2026-12-09",
+                learnedMillis = 1700000001000L,
+                lastReviewedMillis = 1700000501000L,
+                seenCount = 4,
+            ),
+            WordProgress(
+                wordLower = "adapt",
+                learnedDate = null,
+                learnedMillis = 0L,
+                lastReviewedMillis = 1700000002000L,
+                seenCount = 2,
+            ),
         )
         val daily = listOf(
-            DailyStat("2026-12-09", shownCount = 30, markedCount = 8),
-            DailyStat("2026-12-10", shownCount = 15, markedCount = 3),
+            DailyStat("2026-12-09", shownCount = 30, learnedCount = 8, reviewedCount = 5, studySeconds = 420),
+            DailyStat("2026-12-10", shownCount = 15, learnedCount = 3, reviewedCount = 2, studySeconds = 180),
         )
 
         val exported = DictImporterExporter.exportBackupJson(progress, daily)
-        val (restoredProgress, restoredDaily) = DictImporterExporter.parseBackupJson(exported)
+        val rootObj = Json.parseToJsonElement(exported).jsonObject
+        assertEquals(3, rootObj["version"]?.jsonPrimitive?.intOrNull)
 
+        val (restoredProgress, restoredDaily) = DictImporterExporter.parseBackupJson(exported)
         assertEquals(progress, restoredProgress)
         assertEquals(daily, restoredDaily)
     }
 
     @Test
+    fun importsLegacyV2BackupWithKnownDateFavoritesAndMarkedCount() {
+        val knownTs = 1700000001000L
+        val expectedKnownDate = StatsCalculator.formatDate(
+            Instant.ofEpochMilli(knownTs).atZone(ZoneId.systemDefault()).toLocalDate(),
+        )
+        val todayKey = StatsCalculator.formatDate(LocalDate.now())
+
+        val legacyV2Json = """
+            {
+              "version": 2,
+              "exportedAtMillis": 1700000099000,
+              "progress": [
+                {
+                  "wordLower": "Absorb",
+                  "mastery": "KNOWN",
+                  "isFavorite": true,
+                  "seenCount": 4,
+                  "unknownStreak": 0,
+                  "lastUpdatedMillis": $knownTs
+                },
+                {
+                  "wordLower": "zero_ts",
+                  "mastery": "KNOWN",
+                  "isFavorite": false,
+                  "seenCount": 1,
+                  "unknownStreak": 0,
+                  "lastUpdatedMillis": 0
+                },
+                {
+                  "wordLower": "adapt",
+                  "mastery": "UNKNOWN",
+                  "isFavorite": false,
+                  "seenCount": 2,
+                  "unknownStreak": 2,
+                  "lastUpdatedMillis": 1700000002000
+                },
+                {
+                  "wordLower": "fav_only",
+                  "mastery": "NEW",
+                  "isFavorite": true,
+                  "seenCount": 1,
+                  "unknownStreak": 0,
+                  "lastUpdatedMillis": 1700000003000
+                }
+              ],
+              "dailyStats": [
+                { "dateKey": "2026-12-09", "shownCount": 30, "markedCount": 8 }
+              ],
+              "settings": {
+                "dictKey": "CET6",
+                "themePreset": "PURPLE",
+                "barButtonsMask": 34
+              }
+            }
+        """.trimIndent()
+
+        val restored = DictImporterExporter.parseFullBackupJson(legacyV2Json)
+        assertTrue(restored.isLegacyWordbookFormat)
+
+        val byWord = restored.progress.associateBy { it.wordLower }
+        assertEquals(expectedKnownDate, byWord["absorb"]?.learnedDate)
+        assertEquals(knownTs, byWord["absorb"]?.learnedMillis)
+        assertEquals(4, byWord["absorb"]?.seenCount)
+
+        assertEquals(todayKey, byWord["zero_ts"]?.learnedDate)
+        assertEquals(0L, byWord["zero_ts"]?.learnedMillis)
+
+        assertNull(byWord["adapt"]?.learnedDate)
+        assertEquals(2, byWord["adapt"]?.seenCount)
+
+        // Favorite-only items must NOT be marked learned
+        assertNull(byWord["fav_only"]?.learnedDate)
+        assertFalse(restored.progress.any { it.wordLower == "fav_only" && it.isLearned })
+
+        assertEquals(1, restored.wordbooks.size)
+        val defaultBook = restored.wordbooks.single()
+        assertEquals(WordbookIds.DEFAULT_VOCAB, defaultBook.id)
+        assertEquals(WordbookIds.DEFAULT_VOCAB_NAME, defaultBook.name)
+        assertTrue(defaultBook.isDefault)
+        assertEquals(
+            mapOf("absorb" to knownTs, "fav_only" to 1700000003000L),
+            defaultBook.entries.associate { it.wordLower to it.addedMillis },
+        )
+
+        assertEquals(1, restored.dailyStats.size)
+        assertEquals(30, restored.dailyStats[0].shownCount)
+        assertEquals(8, restored.dailyStats[0].learnedCount)
+        assertEquals(0, restored.dailyStats[0].reviewedCount)
+        assertEquals(0, restored.dailyStats[0].studySeconds)
+
+        assertEquals("CET6", restored.settings?.dictKey)
+        assertEquals(ThemePreset.PURPLE, restored.settings?.themePreset)
+        assertEquals(ThemeMode.SYSTEM, restored.settings?.themeMode)
+        assertEquals(StudySessionMode.LEARN, restored.settings?.sessionMode)
+
+        // Legacy v1 JSON (no settings/customBooks) also imports identically
+        val legacyV1Json = """
+            {
+              "version": 1,
+              "exportedAtMillis": 1700000000000,
+              "progress": [
+                { "wordLower": "vivid", "mastery": "KNOWN", "isFavorite": false, "seenCount": 1, "lastUpdatedMillis": $knownTs },
+                { "wordLower": "serene", "mastery": "NEW", "isFavorite": true, "seenCount": 1, "lastUpdatedMillis": 1700000004000 }
+              ],
+              "dailyStats": [
+                { "dateKey": "2026-12-08", "shownCount": 10, "markedCount": 2 }
+              ]
+            }
+        """.trimIndent()
+        val v1Restored = DictImporterExporter.parseFullBackupJson(legacyV1Json)
+        assertTrue(v1Restored.isLegacyWordbookFormat)
+        assertEquals(expectedKnownDate, v1Restored.progress.single().learnedDate)
+        assertEquals(listOf(WordbookBackupEntry("serene", 1700000004000L)), v1Restored.wordbooks.single().entries)
+        assertEquals(2, v1Restored.dailyStats.single().learnedCount)
+    }
+
+    @Test
     fun importsLegacyDesktopWordHelperConfigJson() {
+        val knownTs = 1700000000000L
+        val expectedKnownDate = StatsCalculator.formatDate(
+            Instant.ofEpochMilli(knownTs).atZone(ZoneId.systemDefault()).toLocalDate(),
+        )
+        val todayKey = StatsCalculator.formatDate(LocalDate.now())
+
         val legacyDesktopConfig = """
             {
               "settings": { "dict": "CET4" },
               "progress": {
-                "absorb": { "s": "known", "n": 3, "t": 1700000000000 },
+                "absorb": { "s": "known", "n": 3, "t": $knownTs },
+                "zero_known": { "s": "known", "n": 1, "t": 0 },
                 "abruptly": { "s": "unknown", "n": 2, "t": 1700000001000 },
                 "access": { "s": "fav", "n": 1, "t": 1700000002000 }
               },
@@ -101,21 +253,31 @@ class DictImporterExporterTest {
             }
         """.trimIndent()
 
-        val (progress, daily) = DictImporterExporter.parseBackupJson(legacyDesktopConfig)
-        val byWord = progress.associateBy { it.wordLower }
+        val restored = DictImporterExporter.parseFullBackupJson(legacyDesktopConfig)
+        assertTrue(restored.isLegacyWordbookFormat)
 
-        assertEquals(MasteryStatus.KNOWN, byWord["absorb"]?.mastery)
-        assertFalse(byWord["absorb"]?.isFavorite == true)
+        val byWord = restored.progress.associateBy { it.wordLower }
+        assertEquals(expectedKnownDate, byWord["absorb"]?.learnedDate)
+        assertEquals(knownTs, byWord["absorb"]?.learnedMillis)
+        assertEquals(3, byWord["absorb"]?.seenCount)
 
-        assertEquals(MasteryStatus.UNKNOWN, byWord["abruptly"]?.mastery)
+        assertEquals(todayKey, byWord["zero_known"]?.learnedDate)
+        assertNull(byWord["abruptly"]?.learnedDate)
+        assertEquals(2, byWord["abruptly"]?.seenCount)
 
-        assertEquals(MasteryStatus.NEW, byWord["access"]?.mastery)
-        assertTrue(byWord["access"]?.isFavorite == true)
+        // PC "s": "fav" goes into default_vocab without setting learnedDate
+        assertNull(byWord["access"]?.learnedDate)
+        assertFalse(restored.progress.any { it.wordLower == "access" && it.isLearned })
+        val defaultBook = restored.wordbooks.single()
+        assertEquals(WordbookIds.DEFAULT_VOCAB, defaultBook.id)
+        assertEquals(listOf(WordbookBackupEntry("access", 1700000002000L)), defaultBook.entries)
 
-        assertEquals(1, daily.size)
-        assertEquals("2026-12-08", daily[0].dateKey)
-        assertEquals(42, daily[0].shownCount)
-        assertEquals(9, daily[0].markedCount)
+        assertEquals(1, restored.dailyStats.size)
+        assertEquals("2026-12-08", restored.dailyStats[0].dateKey)
+        assertEquals(42, restored.dailyStats[0].shownCount)
+        assertEquals(9, restored.dailyStats[0].learnedCount)
+        assertEquals(0, restored.dailyStats[0].reviewedCount)
+        assertEquals(0, restored.dailyStats[0].studySeconds)
     }
 
     @Test
@@ -140,38 +302,87 @@ class DictImporterExporterTest {
     }
 
     @Test
-    fun exportsAndRestoresFullBackupV2WithSettingsAndCustomBooks() {
+    fun exportsAndRestoresFullBackupV3WithWordbooksSettingsAndCustomBooks() {
         val progress = listOf(
-            WordProgress("absorb", MasteryStatus.KNOWN, isFavorite = true, seenCount = 4, unknownStreak = 0, lastUpdatedMillis = 1700000001L),
+            WordProgress(
+                wordLower = "absorb",
+                learnedDate = "2026-12-10",
+                learnedMillis = 1700000001000L,
+                lastReviewedMillis = 1700000500000L,
+                seenCount = 4,
+            ),
         )
-        val daily = listOf(DailyStat("2026-12-10", shownCount = 20, markedCount = 5))
-        val settings = io.github.wordbar.model.DisplaySettings(
+        val daily = listOf(
+            DailyStat(
+                dateKey = "2026-12-10",
+                shownCount = 20,
+                learnedCount = 5,
+                reviewedCount = 3,
+                studySeconds = 640,
+            ),
+        )
+        val settings = DisplaySettings(
             dictKey = "GRE",
             speechRate = 1.15f,
             hideTrans = true,
             lockPosition = true,
-            barButtons = io.github.wordbar.model.BarButtons(showSpeak = true),
+            themeMode = ThemeMode.DARK,
+            themePreset = ThemePreset.GREEN,
+            sessionMode = StudySessionMode.REVIEW,
+            userNickname = "单词小筑",
+            barButtons = BarButtons(showSpeak = true, showNext = true),
         )
         val customBooks = listOf(
             CustomBookBundle(
                 dictKey = "custom_demo",
-                name = "我的生词本",
+                name = "我的外部词库",
                 words = DictImporterExporter.parseWordBookCsv("hello\t/həˈləʊ/\t你好, 喂", "custom_demo"),
             ),
         )
+        val wordbooks = listOf(
+            WordbookBackupItem(
+                id = WordbookIds.DEFAULT_VOCAB,
+                name = WordbookIds.DEFAULT_VOCAB_NAME,
+                isDefault = true,
+                createdMillis = 0L,
+                entries = listOf(WordbookBackupEntry("absorb", 100L), WordbookBackupEntry("vivid", 200L)),
+            ),
+            WordbookBackupItem(
+                id = "wb_core",
+                name = "高频错词",
+                isDefault = false,
+                createdMillis = 500L,
+                entries = listOf(WordbookBackupEntry("hello", 600L)),
+            ),
+        )
 
-        val raw = DictImporterExporter.exportFullBackupJson(progress, daily, settings, customBooks)
+        val raw = DictImporterExporter.exportFullBackupJson(
+            progress = progress,
+            dailyStats = daily,
+            settings = settings,
+            customBooks = customBooks,
+            wordbooks = wordbooks,
+        )
+        val root = Json.parseToJsonElement(raw).jsonObject
+        assertEquals(3, root["version"]?.jsonPrimitive?.intOrNull)
+
         val restored = DictImporterExporter.parseFullBackupJson(raw)
-
+        assertFalse(restored.isLegacyWordbookFormat)
         assertEquals(progress, restored.progress)
         assertEquals(daily, restored.dailyStats)
         assertEquals("GRE", restored.settings?.dictKey)
         assertEquals(1.15f, restored.settings?.speechRate ?: 0f, 0.001f)
         assertTrue(restored.settings?.hideTrans == true)
         assertTrue(restored.settings?.lockPosition == true)
+        assertEquals(ThemeMode.DARK, restored.settings?.themeMode)
+        assertEquals(ThemePreset.GREEN, restored.settings?.themePreset)
+        assertEquals(StudySessionMode.REVIEW, restored.settings?.sessionMode)
+        assertEquals("单词小筑", restored.settings?.userNickname)
         assertTrue(restored.settings?.barButtons?.showSpeak == true)
+        assertTrue(restored.settings?.barButtons?.showNext == true)
+        assertEquals(wordbooks, restored.wordbooks)
         assertEquals(1, restored.customBooks.size)
-        assertEquals("我的生词本", restored.customBooks.first().name)
+        assertEquals("我的外部词库", restored.customBooks.first().name)
         assertEquals("hello", restored.customBooks.first().words.first().word)
     }
 

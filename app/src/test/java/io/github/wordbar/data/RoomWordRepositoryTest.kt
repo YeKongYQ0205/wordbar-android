@@ -128,4 +128,106 @@ class RoomWordRepositoryTest {
         assertEquals(5, repo.getTodayShown("2026-12-10"))
         assertTrue(repo.getAllWordbooks().any { it.id == WordbookIds.DEFAULT_VOCAB })
     }
+
+    @Test
+    fun overwriteRestoreDistinguishesLegacyPreservationFromV3Replacement() = runTest {
+        val repo = RoomWordRepository(InMemoryCatalogDao(), InMemoryUserDao())
+        repo.markWordLearned("inspect", dateKey = "2026-12-01", nowMillis = 1000L)
+        repo.toggleDefaultFavorite("oldfav", nowMillis = 1500L)
+        val existingCustom = repo.createWordbook("已有词本", nowMillis = 2000L)
+        repo.addWordToWordbook(existingCustom.id, "vivid", nowMillis = 2500L)
+
+        // 1. Legacy v2 OVERWRITE replaces progress, daily stats, and default_vocab entries while preserving v2 custom wordbooks
+        val legacyJson = """
+            {
+              "version": 2,
+              "exportedAtMillis": 1700000005000,
+              "progress": [
+                { "wordLower": "vivid", "mastery": "KNOWN", "isFavorite": false, "seenCount": 2, "lastUpdatedMillis": 1700000000000 },
+                { "wordLower": "inspect", "mastery": "NEW", "isFavorite": true, "seenCount": 1, "lastUpdatedMillis": 1700000001000 }
+              ],
+              "dailyStats": [
+                { "dateKey": "2026-12-10", "shownCount": 18, "markedCount": 4 }
+              ]
+            }
+        """.trimIndent()
+        val legacyParsed = DictImporterExporter.parseFullBackupJson(legacyJson)
+        assertTrue(legacyParsed.isLegacyWordbookFormat)
+        repo.restoreLearningData(legacyParsed, RestoreMode.OVERWRITE)
+
+        assertNull("Old learned word should be cleared by OVERWRITE", repo.getProgress("inspect"))
+        assertEquals(2, repo.getProgress("vivid")?.seenCount)
+        assertFalse("Old default_vocab entry should be replaced", repo.isWordInDefaultVocab("oldfav"))
+        assertTrue("Legacy favorite should be restored into default_vocab", repo.isWordInDefaultVocab("inspect"))
+        assertTrue(
+            "Existing v2 custom wordbook must survive legacy OVERWRITE",
+            repo.getAllWordbooks().any { it.id == existingCustom.id && it.name == "已有词本" },
+        )
+        assertEquals(listOf("vivid"), repo.getWordsInWordbook(existingCustom.id).map { it.wordLower })
+
+        // 2. v3 OVERWRITE replaces all custom wordbooks with the v3 backup's wordbooks
+        val v3Json = DictImporterExporter.exportFullBackupJson(
+            progress = listOf(
+                WordProgress(
+                    wordLower = "inspect",
+                    learnedDate = "2026-12-11",
+                    learnedMillis = 9000L,
+                    lastReviewedMillis = 9500L,
+                    seenCount = 3,
+                ),
+            ),
+            dailyStats = listOf(
+                DailyStat(dateKey = "2026-12-11", learnedCount = 1, reviewedCount = 2, studySeconds = 120, shownCount = 5),
+            ),
+            wordbooks = listOf(
+                WordbookBackupItem(
+                    id = WordbookIds.DEFAULT_VOCAB,
+                    name = WordbookIds.DEFAULT_VOCAB_NAME,
+                    isDefault = true,
+                    entries = listOf(WordbookBackupEntry("vivid", addedMillis = 8000L)),
+                ),
+                WordbookBackupItem(
+                    id = "wb_v3_custom",
+                    name = "V3新词本",
+                    isDefault = false,
+                    createdMillis = 8100L,
+                    entries = listOf(WordbookBackupEntry("inspect", addedMillis = 8200L)),
+                ),
+            ),
+            nowMillis = 10_000L,
+        )
+        val v3Parsed = DictImporterExporter.parseFullBackupJson(v3Json)
+        assertFalse(v3Parsed.isLegacyWordbookFormat)
+        repo.restoreLearningData(v3Parsed, RestoreMode.OVERWRITE)
+
+        assertNull(repo.getProgress("vivid"))
+        assertEquals("2026-12-11", repo.getProgress("inspect")?.learnedDate)
+        assertFalse(repo.isWordInDefaultVocab("inspect"))
+        assertTrue(repo.isWordInDefaultVocab("vivid"))
+        val booksAfterV3 = repo.getAllWordbooks()
+        assertFalse("Old custom wordbook must be replaced by v3 OVERWRITE", booksAfterV3.any { it.id == existingCustom.id })
+        assertTrue(booksAfterV3.any { it.id == "wb_v3_custom" && it.name == "V3新词本" })
+        assertEquals(listOf("inspect"), repo.getWordsInWordbook("wb_v3_custom").map { it.wordLower })
+
+        // 3. Export via getAllWordbookExportData + buildWordbookBackupItems, then MERGE_LATEST unions custom wordbooks
+        val (exportedBooks, exportedEntries) = repo.getAllWordbookExportData()
+        val exportedJson = DictImporterExporter.exportFullBackupJson(
+            progress = repo.getAllProgress(),
+            dailyStats = repo.getAllDailyStats(),
+            wordbooks = DictImporterExporter.buildWordbookBackupItems(exportedBooks, exportedEntries),
+            nowMillis = 11_000L,
+        )
+        val otherRepo = RoomWordRepository(InMemoryCatalogDao(), InMemoryUserDao())
+        otherRepo.toggleDefaultFavorite("inspect", nowMillis = 100L)
+        val mergedBook = otherRepo.createWordbook("V3新词本", nowMillis = 9000L)
+        otherRepo.addWordToWordbook(mergedBook.id, "vivid", nowMillis = 9100L)
+        otherRepo.restoreLearningData(DictImporterExporter.parseFullBackupJson(exportedJson), RestoreMode.MERGE_LATEST)
+
+        assertTrue(otherRepo.isWordInDefaultVocab("inspect"))
+        assertTrue(otherRepo.isWordInDefaultVocab("vivid"))
+        assertEquals(
+            setOf("inspect", "vivid"),
+            otherRepo.getWordsInWordbook(mergedBook.id).map { it.wordLower }.toSet(),
+        )
+    }
 }

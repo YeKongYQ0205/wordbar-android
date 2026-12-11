@@ -9,10 +9,15 @@ import io.github.wordbar.model.ExamItem
 import io.github.wordbar.model.MasteryStatus
 import io.github.wordbar.model.PlayOrder
 import io.github.wordbar.model.SentenceItem
+import io.github.wordbar.model.StatsCalculator
+import io.github.wordbar.model.StudySessionMode
+import io.github.wordbar.model.ThemeMode
 import io.github.wordbar.model.ThemePreset
 import io.github.wordbar.model.TransItem
 import io.github.wordbar.model.WordEntry
 import io.github.wordbar.model.WordProgress
+import io.github.wordbar.model.WordbookIds
+import io.github.wordbar.model.WordbookMeta
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -24,6 +29,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.max
 
 enum class RestoreMode {
@@ -37,64 +45,230 @@ data class CustomBookBundle(
     val words: List<WordEntry>,
 )
 
+data class WordbookBackupItem(
+    val id: String,
+    val name: String,
+    val isDefault: Boolean = false,
+    val createdMillis: Long = 0L,
+    val entries: List<WordbookBackupEntry> = emptyList(),
+)
+
+data class WordbookBackupEntry(
+    val wordLower: String,
+    val addedMillis: Long = 0L,
+)
+
 data class FullBackupData(
     val progress: List<WordProgress>,
     val dailyStats: List<DailyStat>,
     val settings: DisplaySettings? = null,
     val customBooks: List<CustomBookBundle> = emptyList(),
+    val wordbooks: List<WordbookBackupItem> = emptyList(),
+    val isLegacyWordbookFormat: Boolean = false,
 )
 
 object BackupMerger {
+    @Suppress("DEPRECATION")
     fun mergeProgress(
         local: List<WordProgress>,
         incoming: List<WordProgress>,
     ): List<WordProgress> {
         val merged = LinkedHashMap<String, WordProgress>(local.size + incoming.size)
-        for (item in local) {
-            merged[item.wordLower.lowercase()] = item.copy(wordLower = item.wordLower.lowercase())
-        }
-        for (raw in incoming) {
-            val item = raw.copy(wordLower = raw.wordLower.lowercase())
-            val existing = merged[item.wordLower]
+        fun accept(raw: WordProgress) {
+            val key = raw.wordLower.trim().lowercase()
+            if (key.isEmpty()) return
+            val item = raw.copy(
+                wordLower = key,
+                learnedDate = raw.learnedDate?.trim()?.takeIf { it.isNotEmpty() },
+                learnedMillis = raw.learnedMillis.coerceAtLeast(0L),
+                lastReviewedMillis = raw.lastReviewedMillis.coerceAtLeast(0L),
+                seenCount = raw.seenCount.coerceAtLeast(0),
+            )
+            val existing = merged[key]
             if (existing == null) {
-                merged[item.wordLower] = item
+                merged[key] = item
             } else {
-                val winner = when {
-                    item.lastUpdatedMillis > existing.lastUpdatedMillis -> item
-                    existing.lastUpdatedMillis > item.lastUpdatedMillis -> existing
-                    else -> item.copy(
-                        isFavorite = existing.isFavorite || item.isFavorite,
-                        seenCount = max(existing.seenCount, item.seenCount),
-                        unknownStreak = max(existing.unknownStreak, item.unknownStreak),
-                    )
+                val (winnerDate, winnerMillis) = pickEarlierLearned(
+                    existing.learnedDate,
+                    existing.learnedMillis,
+                    item.learnedDate,
+                    item.learnedMillis,
+                )
+                val mergedLastReviewed = max(existing.lastReviewedMillis, item.lastReviewedMillis)
+                val mergedSeen = max(existing.seenCount, item.seenCount)
+                val mergedFav = existing.isFavorite || item.isFavorite
+                val mergedStreak = max(existing.unknownStreak, item.unknownStreak)
+                val mergedMastery = when {
+                    winnerDate != null -> MasteryStatus.KNOWN
+                    existing.mastery == MasteryStatus.KNOWN || item.mastery == MasteryStatus.KNOWN -> MasteryStatus.KNOWN
+                    existing.mastery == MasteryStatus.UNKNOWN || item.mastery == MasteryStatus.UNKNOWN -> MasteryStatus.UNKNOWN
+                    else -> MasteryStatus.NEW
                 }
-                merged[item.wordLower] = winner
+                val mergedUpdated = maxOf(
+                    winnerMillis,
+                    mergedLastReviewed,
+                    existing.lastUpdatedMillis,
+                    item.lastUpdatedMillis,
+                )
+                merged[key] = WordProgress(
+                    wordLower = key,
+                    learnedDate = winnerDate,
+                    learnedMillis = winnerMillis,
+                    lastReviewedMillis = mergedLastReviewed,
+                    seenCount = mergedSeen,
+                    mastery = mergedMastery,
+                    isFavorite = mergedFav,
+                    unknownStreak = mergedStreak,
+                    lastUpdatedMillis = mergedUpdated,
+                )
             }
         }
+        for (item in local) accept(item)
+        for (item in incoming) accept(item)
         return merged.values.toList()
     }
 
+    @Suppress("DEPRECATION")
     fun mergeDailyStats(
         local: List<DailyStat>,
         incoming: List<DailyStat>,
     ): List<DailyStat> {
         val merged = LinkedHashMap<String, DailyStat>(local.size + incoming.size)
-        for (stat in local) {
-            merged[stat.dateKey] = stat
-        }
-        for (stat in incoming) {
-            val existing = merged[stat.dateKey]
-            merged[stat.dateKey] = if (existing == null) {
+        fun accept(raw: DailyStat) {
+            val key = raw.dateKey.trim()
+            if (key.isEmpty()) return
+            val stat = DailyStat(
+                dateKey = key,
+                shownCount = raw.shownCount.coerceAtLeast(0),
+                markedCount = raw.markedCount.coerceAtLeast(0),
+                learnedCount = raw.learnedCount.coerceAtLeast(0),
+                reviewedCount = raw.reviewedCount.coerceAtLeast(0),
+                studySeconds = raw.studySeconds.coerceAtLeast(0),
+            )
+            val existing = merged[key]
+            merged[key] = if (existing == null) {
                 stat
             } else {
                 DailyStat(
-                    dateKey = stat.dateKey,
+                    dateKey = key,
                     shownCount = max(existing.shownCount, stat.shownCount),
                     markedCount = max(existing.markedCount, stat.markedCount),
+                    learnedCount = max(existing.learnedCount, stat.learnedCount),
+                    reviewedCount = max(existing.reviewedCount, stat.reviewedCount),
+                    studySeconds = max(existing.studySeconds, stat.studySeconds),
                 )
             }
         }
+        for (stat in local) accept(stat)
+        for (stat in incoming) accept(stat)
         return merged.values.sortedBy { it.dateKey }
+    }
+
+    fun mergeWordbooks(
+        local: List<WordbookBackupItem>,
+        incoming: List<WordbookBackupItem>,
+    ): List<WordbookBackupItem> {
+        val defaultEntries = LinkedHashMap<String, Long>()
+        data class CustomAccumulator(
+            val id: String,
+            val name: String,
+            var createdMillis: Long,
+            val entries: LinkedHashMap<String, Long> = LinkedHashMap(),
+        )
+        val customBooks = mutableListOf<CustomAccumulator>()
+        val byId = HashMap<String, CustomAccumulator>()
+        val byNameLower = HashMap<String, CustomAccumulator>()
+
+        fun mergeEntries(target: LinkedHashMap<String, Long>, entries: List<WordbookBackupEntry>) {
+            for (raw in entries) {
+                val key = raw.wordLower.trim().lowercase()
+                if (key.isEmpty()) continue
+                val added = raw.addedMillis.coerceAtLeast(0L)
+                val prev = target[key]
+                target[key] = if (prev == null) added else max(prev, added)
+            }
+        }
+
+        fun accept(book: WordbookBackupItem) {
+            if (book.isDefault || book.id == WordbookIds.DEFAULT_VOCAB) {
+                mergeEntries(defaultEntries, book.entries)
+                return
+            }
+            val trimmedId = book.id.trim()
+            val trimmedName = book.name.trim()
+            if (trimmedId.isEmpty() || trimmedName.isEmpty()) return
+            val nameKey = trimmedName.lowercase()
+            val existing = byId[trimmedId] ?: byNameLower[nameKey]
+            if (existing != null) {
+                val incomingCreated = book.createdMillis.coerceAtLeast(0L)
+                if (incomingCreated > 0L && (existing.createdMillis == 0L || incomingCreated < existing.createdMillis)) {
+                    existing.createdMillis = incomingCreated
+                }
+                mergeEntries(existing.entries, book.entries)
+            } else {
+                val acc = CustomAccumulator(
+                    id = trimmedId,
+                    name = trimmedName,
+                    createdMillis = book.createdMillis.coerceAtLeast(0L),
+                )
+                mergeEntries(acc.entries, book.entries)
+                customBooks.add(acc)
+                byId[trimmedId] = acc
+                byNameLower[nameKey] = acc
+            }
+        }
+
+        for (book in local) accept(book)
+        for (book in incoming) accept(book)
+
+        val result = ArrayList<WordbookBackupItem>(1 + customBooks.size)
+        result.add(
+            WordbookBackupItem(
+                id = WordbookIds.DEFAULT_VOCAB,
+                name = WordbookIds.DEFAULT_VOCAB_NAME,
+                isDefault = true,
+                createdMillis = 0L,
+                entries = defaultEntries.map { (word, added) -> WordbookBackupEntry(word, added) },
+            ),
+        )
+        for (acc in customBooks) {
+            result.add(
+                WordbookBackupItem(
+                    id = acc.id,
+                    name = acc.name,
+                    isDefault = false,
+                    createdMillis = acc.createdMillis,
+                    entries = acc.entries.map { (word, added) -> WordbookBackupEntry(word, added) },
+                ),
+            )
+        }
+        return result
+    }
+
+    private fun pickEarlierLearned(
+        dateA: String?,
+        millisA: Long,
+        dateB: String?,
+        millisB: Long,
+    ): Pair<String?, Long> {
+        val dA = dateA?.trim()?.takeIf { it.isNotEmpty() }
+        val dB = dateB?.trim()?.takeIf { it.isNotEmpty() }
+        val mA = millisA.coerceAtLeast(0L)
+        val mB = millisB.coerceAtLeast(0L)
+        return when {
+            dA != null && dB == null -> dA to mA
+            dA == null && dB != null -> dB to mB
+            dA == null && dB == null -> null to 0L
+            dA!! < dB!! -> dA to mA
+            dB < dA -> dB to mB
+            else -> {
+                val winnerMillis = when {
+                    mA > 0L && mB > 0L -> minOf(mA, mB)
+                    else -> max(mA, mB)
+                }
+                dA to winnerMillis
+            }
+        }
     }
 }
 
@@ -106,6 +280,77 @@ object DictImporterExporter {
         prettyPrint = true
         encodeDefaults = true
     }
+
+    @Serializable
+    private data class BackupPayloadV3(
+        val version: Int = 3,
+        val exportedAtMillis: Long = 0L,
+        val progress: List<BackupProgressItemV3> = emptyList(),
+        val dailyStats: List<BackupDailyItemV3> = emptyList(),
+        val settings: BackupSettingsItemV3? = null,
+        val customBooks: List<BackupCustomBookItem> = emptyList(),
+        val wordbooks: List<BackupWordbookItemV3> = emptyList(),
+    )
+
+    @Serializable
+    private data class BackupProgressItemV3(
+        val wordLower: String,
+        val learnedDate: String? = null,
+        val learnedMillis: Long = 0L,
+        val lastReviewedMillis: Long = 0L,
+        val seenCount: Int = 0,
+    )
+
+    @Serializable
+    private data class BackupDailyItemV3(
+        val dateKey: String,
+        val learnedCount: Int = 0,
+        val reviewedCount: Int = 0,
+        val studySeconds: Int = 0,
+        val shownCount: Int = 0,
+    )
+
+    @Serializable
+    private data class BackupSettingsItemV3(
+        val dictKey: String = "CET4",
+        val displayMode: String = DisplayMode.SCROLL.name,
+        val staySec: Int = 10,
+        val scrollSpeedDp: Int = 55,
+        val playOrder: String = PlayOrder.RAND.name,
+        val autoSpeak: Boolean = false,
+        val tapToSpeak: Boolean = false,
+        val accent: String = Accent.US.name,
+        val speechRate: Float = 0.92f,
+        val hidePron: Boolean = false,
+        val hideTrans: Boolean = false,
+        val duckAudio: Boolean = true,
+        val themeMode: String = ThemeMode.SYSTEM.name,
+        val themePreset: String = ThemePreset.BLUE.name,
+        val sessionMode: String = StudySessionMode.LEARN.name,
+        val userNickname: String = "背单词",
+        val fontSizeSp: Int = 15,
+        val barOpacity: Float = 0.92f,
+        val barWidthFraction: Float = 0.86f,
+        val barButtonsMask: Int = BarButtons.DEFAULT.toMask(),
+        val autoDockLandscape: Boolean = true,
+        val lockPosition: Boolean = false,
+        val bootReminder: Boolean = false,
+    )
+
+    @Serializable
+    private data class BackupWordbookItemV3(
+        val id: String,
+        val name: String,
+        val isDefault: Boolean = false,
+        val createdMillis: Long = 0L,
+        val entries: List<BackupWordbookEntryV3> = emptyList(),
+    )
+
+    @Serializable
+    private data class BackupWordbookEntryV3(
+        val wordLower: String,
+        val addedMillis: Long = 0L,
+    )
 
     @Serializable
     private data class BackupPayloadV2(
@@ -377,6 +622,21 @@ object DictImporterExporter {
         return json.encodeToString(items)
     }
 
+    fun buildWordbookBackupItems(
+        books: List<WordbookMeta>,
+        entriesByBook: Map<String, List<Pair<String, Long>>>,
+    ): List<WordbookBackupItem> {
+        return books.mapNotNull { book ->
+            normalizeWordbookBackupItem(
+                id = book.id,
+                name = book.name,
+                isDefault = book.isDefault,
+                createdMillis = book.createdMillis,
+                rawEntries = entriesByBook[book.id].orEmpty(),
+            )
+        }
+    }
+
     fun exportBackupJson(
         progress: List<WordProgress>,
         dailyStats: List<DailyStat>,
@@ -387,6 +647,7 @@ object DictImporterExporter {
             dailyStats = dailyStats,
             settings = null,
             customBooks = emptyList(),
+            wordbooks = emptyList(),
             nowMillis = nowMillis,
         )
     }
@@ -396,29 +657,36 @@ object DictImporterExporter {
         dailyStats: List<DailyStat>,
         settings: DisplaySettings? = null,
         customBooks: List<CustomBookBundle> = emptyList(),
+        wordbooks: List<WordbookBackupItem> = emptyList(),
         nowMillis: Long = System.currentTimeMillis(),
     ): String {
-        val payload = BackupPayloadV2(
-            version = 2,
+        val payload = BackupPayloadV3(
+            version = 3,
             exportedAtMillis = nowMillis,
-            progress = progress.map {
-                BackupProgressItem(
-                    wordLower = it.wordLower,
-                    mastery = it.mastery.name,
-                    isFavorite = it.isFavorite,
-                    seenCount = it.seenCount,
-                    unknownStreak = it.unknownStreak,
-                    lastUpdatedMillis = it.lastUpdatedMillis,
+            progress = progress.mapNotNull {
+                val lower = it.wordLower.trim().lowercase()
+                if (lower.isEmpty()) return@mapNotNull null
+                BackupProgressItemV3(
+                    wordLower = lower,
+                    learnedDate = it.learnedDate?.trim()?.takeIf { d -> d.isNotEmpty() },
+                    learnedMillis = it.learnedMillis.coerceAtLeast(0L),
+                    lastReviewedMillis = it.lastReviewedMillis.coerceAtLeast(0L),
+                    seenCount = it.seenCount.coerceAtLeast(0),
                 )
             },
-            dailyStats = dailyStats.map {
-                BackupDailyItem(
-                    dateKey = it.dateKey,
-                    shownCount = it.shownCount,
-                    markedCount = it.markedCount,
+            dailyStats = dailyStats.mapNotNull {
+                val key = it.dateKey.trim()
+                if (key.isEmpty()) return@mapNotNull null
+                @Suppress("DEPRECATION")
+                BackupDailyItemV3(
+                    dateKey = key,
+                    learnedCount = max(it.learnedCount, it.markedCount).coerceAtLeast(0),
+                    reviewedCount = it.reviewedCount.coerceAtLeast(0),
+                    studySeconds = it.studySeconds.coerceAtLeast(0),
+                    shownCount = it.shownCount.coerceAtLeast(0),
                 )
             },
-            settings = settings?.toBackupItem(),
+            settings = settings?.toBackupItemV3(),
             customBooks = customBooks.map { book ->
                 BackupCustomBookItem(
                     dictKey = book.dictKey,
@@ -432,6 +700,24 @@ object DictImporterExporter {
                             sentences = w.sentences,
                             exams = w.exams,
                         )
+                    },
+                )
+            },
+            wordbooks = wordbooks.mapNotNull { book ->
+                val normalized = normalizeWordbookBackupItem(
+                    id = book.id,
+                    name = book.name,
+                    isDefault = book.isDefault,
+                    createdMillis = book.createdMillis,
+                    rawEntries = book.entries.map { it.wordLower to it.addedMillis },
+                ) ?: return@mapNotNull null
+                BackupWordbookItemV3(
+                    id = normalized.id,
+                    name = normalized.name,
+                    isDefault = normalized.isDefault,
+                    createdMillis = normalized.createdMillis,
+                    entries = normalized.entries.map {
+                        BackupWordbookEntryV3(wordLower = it.wordLower, addedMillis = it.addedMillis)
                     },
                 )
             },
@@ -449,76 +735,214 @@ object DictImporterExporter {
         val root = json.parseToJsonElement(cleaned).jsonObject
         val version = root["version"]?.jsonPrimitive?.intOrNull
         if (version != null) {
-            val payload = json.decodeFromString<BackupPayloadV2>(cleaned)
-            val progress = payload.progress.map {
-                WordProgress(
-                    wordLower = it.wordLower.lowercase(),
-                    mastery = runCatching { MasteryStatus.valueOf(it.mastery) }.getOrDefault(MasteryStatus.NEW),
-                    isFavorite = it.isFavorite,
-                    seenCount = it.seenCount.coerceAtLeast(0),
-                    unknownStreak = it.unknownStreak.coerceAtLeast(0),
-                    lastUpdatedMillis = it.lastUpdatedMillis,
-                )
+            return when (version) {
+                3 -> parseV3Payload(json.decodeFromString<BackupPayloadV3>(cleaned))
+                1, 2 -> parseLegacyV2Payload(json.decodeFromString<BackupPayloadV2>(cleaned))
+                else -> throw IllegalArgumentException("不支持的备份版本: $version")
             }
-            val daily = payload.dailyStats.map {
-                DailyStat(
-                    dateKey = it.dateKey,
-                    shownCount = it.shownCount.coerceAtLeast(0),
-                    markedCount = it.markedCount.coerceAtLeast(0),
-                )
+        }
+        return parseLegacyPcConfig(root)
+    }
+
+    private fun parseV3Payload(payload: BackupPayloadV3): FullBackupData {
+        val progress = payload.progress.mapNotNull { item ->
+            val lower = item.wordLower.trim().lowercase()
+            if (lower.isEmpty()) return@mapNotNull null
+            WordProgress(
+                wordLower = lower,
+                learnedDate = item.learnedDate?.trim()?.takeIf { it.isNotEmpty() },
+                learnedMillis = item.learnedMillis.coerceAtLeast(0L),
+                lastReviewedMillis = item.lastReviewedMillis.coerceAtLeast(0L),
+                seenCount = item.seenCount.coerceAtLeast(0),
+            )
+        }
+        val daily = payload.dailyStats.mapNotNull { item ->
+            val key = item.dateKey.trim()
+            if (key.isEmpty()) return@mapNotNull null
+            DailyStat(
+                dateKey = key,
+                shownCount = item.shownCount.coerceAtLeast(0),
+                learnedCount = item.learnedCount.coerceAtLeast(0),
+                reviewedCount = item.reviewedCount.coerceAtLeast(0),
+                studySeconds = item.studySeconds.coerceAtLeast(0),
+            )
+        }
+        val wordbooks = payload.wordbooks.mapNotNull { book ->
+            normalizeWordbookBackupItem(
+                id = book.id,
+                name = book.name,
+                isDefault = book.isDefault,
+                createdMillis = book.createdMillis,
+                rawEntries = book.entries.map { it.wordLower to it.addedMillis },
+            )
+        }
+        return FullBackupData(
+            progress = progress,
+            dailyStats = daily,
+            settings = payload.settings?.toDisplaySettings(),
+            customBooks = decodeCustomBooks(payload.customBooks),
+            wordbooks = wordbooks,
+            isLegacyWordbookFormat = false,
+        )
+    }
+
+    private fun normalizeWordbookBackupItem(
+        id: String,
+        name: String,
+        isDefault: Boolean,
+        createdMillis: Long,
+        rawEntries: List<Pair<String, Long>>,
+    ): WordbookBackupItem? {
+        val defaultBook = isDefault || id.trim() == WordbookIds.DEFAULT_VOCAB
+        val cleanId = if (defaultBook) WordbookIds.DEFAULT_VOCAB else id.trim()
+        val cleanName = if (defaultBook) WordbookIds.DEFAULT_VOCAB_NAME else name.trim()
+        if (cleanId.isEmpty() || cleanName.isEmpty()) return null
+        val dedupEntries = LinkedHashMap<String, Long>()
+        for ((rawWord, rawAdded) in rawEntries) {
+            val lower = rawWord.trim().lowercase()
+            if (lower.isEmpty()) continue
+            val added = rawAdded.coerceAtLeast(0L)
+            val prev = dedupEntries[lower]
+            dedupEntries[lower] = if (prev == null) added else max(prev, added)
+        }
+        return WordbookBackupItem(
+            id = cleanId,
+            name = cleanName,
+            isDefault = defaultBook,
+            createdMillis = if (defaultBook) 0L else createdMillis.coerceAtLeast(0L),
+            entries = dedupEntries.map { (wordLower, addedMillis) ->
+                WordbookBackupEntry(wordLower = wordLower, addedMillis = addedMillis)
+            },
+        )
+    }
+
+    private fun parseLegacyV2Payload(payload: BackupPayloadV2): FullBackupData {
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        val progressList = mutableListOf<WordProgress>()
+        val favEntries = LinkedHashMap<String, Long>()
+
+        for (item in payload.progress) {
+            val lower = item.wordLower.trim().lowercase()
+            if (lower.isEmpty()) continue
+            val ts = item.lastUpdatedMillis.coerceAtLeast(0L)
+            val seen = item.seenCount.coerceAtLeast(0)
+            val mastery = item.mastery.trim().uppercase()
+
+            if (item.isFavorite) {
+                val prev = favEntries[lower]
+                favEntries[lower] = if (prev == null) ts else max(prev, ts)
             }
-            val restoredSettings = payload.settings?.toDisplaySettings()
-            val restoredBooks = payload.customBooks.mapNotNull { b ->
-                val entries = b.words.mapNotNull { item ->
-                    val w = cleanText(item.word)
-                    if (w.isEmpty() || item.trans.isEmpty()) return@mapNotNull null
-                    WordEntry(
-                        id = 0L,
-                        dictKey = b.dictKey,
-                        word = w,
-                        wordLower = w.lowercase(),
-                        usPhonetic = cleanPhonetic(item.us),
-                        ukPhonetic = cleanPhonetic(item.uk),
-                        trans = item.trans,
-                        sentences = item.sentences,
-                        exams = item.exams,
+
+            when (mastery) {
+                "KNOWN" -> {
+                    progressList.add(
+                        WordProgress(
+                            wordLower = lower,
+                            learnedDate = epochMillisToDateKey(ts, today, zone),
+                            learnedMillis = ts,
+                            lastReviewedMillis = 0L,
+                            seenCount = seen,
+                        ),
                     )
                 }
-                if (entries.isEmpty()) null else CustomBookBundle(b.dictKey, b.name.ifBlank { "自定义词库" }, entries)
+                "UNKNOWN" -> {
+                    if (seen > 0 || ts > 0L) {
+                        progressList.add(
+                            WordProgress(
+                                wordLower = lower,
+                                learnedDate = null,
+                                learnedMillis = 0L,
+                                lastReviewedMillis = ts,
+                                seenCount = seen,
+                            ),
+                        )
+                    }
+                }
+                else -> {
+                    if (!item.isFavorite && seen > 0) {
+                        progressList.add(
+                            WordProgress(
+                                wordLower = lower,
+                                learnedDate = null,
+                                learnedMillis = 0L,
+                                lastReviewedMillis = 0L,
+                                seenCount = seen,
+                            ),
+                        )
+                    }
+                }
             }
-            return FullBackupData(
-                progress = progress,
-                dailyStats = daily,
-                settings = restoredSettings,
-                customBooks = restoredBooks,
+        }
+
+        val daily = payload.dailyStats.mapNotNull { item ->
+            val key = item.dateKey.trim()
+            if (key.isEmpty()) return@mapNotNull null
+            DailyStat(
+                dateKey = key,
+                shownCount = item.shownCount.coerceAtLeast(0),
+                learnedCount = item.markedCount.coerceAtLeast(0),
+                reviewedCount = 0,
+                studySeconds = 0,
             )
         }
 
-        // Legacy PC desktop-word-helper config.json compatibility
+        return FullBackupData(
+            progress = progressList,
+            dailyStats = daily,
+            settings = payload.settings?.toDisplaySettings(),
+            customBooks = decodeCustomBooks(payload.customBooks),
+            wordbooks = buildDefaultVocabWordbooks(favEntries),
+            isLegacyWordbookFormat = true,
+        )
+    }
+
+    private fun parseLegacyPcConfig(root: JsonObject): FullBackupData {
+        val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
         val progressList = mutableListOf<WordProgress>()
+        val favEntries = LinkedHashMap<String, Long>()
+
         val progressObj = root["progress"] as? JsonObject
         if (progressObj != null) {
             for ((word, value) in progressObj) {
+                val lower = word.trim().lowercase()
+                if (lower.isEmpty()) continue
                 val pObj = value as? JsonObject ?: continue
-                val s = pObj["s"]?.jsonPrimitive?.contentOrNull.orEmpty().lowercase()
-                val mastery = when (s) {
-                    "known" -> MasteryStatus.KNOWN
-                    "unknown" -> MasteryStatus.UNKNOWN
-                    else -> MasteryStatus.NEW
+                val s = pObj["s"]?.jsonPrimitive?.contentOrNull.orEmpty().trim().lowercase()
+                val seen = (pObj["n"]?.jsonPrimitive?.intOrNull ?: 0).coerceAtLeast(0)
+                val ts = (pObj["t"]?.jsonPrimitive?.longOrNull ?: 0L).coerceAtLeast(0L)
+
+                when (s) {
+                    "known" -> {
+                        progressList.add(
+                            WordProgress(
+                                wordLower = lower,
+                                learnedDate = epochMillisToDateKey(ts, today, zone),
+                                learnedMillis = ts,
+                                lastReviewedMillis = 0L,
+                                seenCount = seen,
+                            ),
+                        )
+                    }
+                    "unknown" -> {
+                        if (seen > 0 || ts > 0L) {
+                            progressList.add(
+                                WordProgress(
+                                    wordLower = lower,
+                                    learnedDate = null,
+                                    learnedMillis = 0L,
+                                    lastReviewedMillis = ts,
+                                    seenCount = seen,
+                                ),
+                            )
+                        }
+                    }
+                    "fav" -> {
+                        val prev = favEntries[lower]
+                        favEntries[lower] = if (prev == null) ts else max(prev, ts)
+                    }
                 }
-                val isFav = s == "fav"
-                val seen = pObj["n"]?.jsonPrimitive?.intOrNull ?: 0
-                val ts = pObj["t"]?.jsonPrimitive?.longOrNull ?: 0L
-                progressList.add(
-                    WordProgress(
-                        wordLower = word.trim().lowercase(),
-                        mastery = mastery,
-                        isFavorite = isFav,
-                        seenCount = seen.coerceAtLeast(0),
-                        unknownStreak = if (mastery == MasteryStatus.UNKNOWN) 1 else 0,
-                        lastUpdatedMillis = ts,
-                    ),
-                )
             }
         }
 
@@ -527,12 +951,16 @@ object DictImporterExporter {
         val byDayObj = statsObj?.get("byDay") as? JsonObject
         if (byDayObj != null) {
             for ((dateKey, value) in byDayObj) {
+                val key = dateKey.trim()
+                if (key.isEmpty()) continue
                 val dObj = value as? JsonObject ?: continue
                 dailyList.add(
                     DailyStat(
-                        dateKey = dateKey,
+                        dateKey = key,
                         shownCount = (dObj["shown"]?.jsonPrimitive?.intOrNull ?: 0).coerceAtLeast(0),
-                        markedCount = (dObj["marked"]?.jsonPrimitive?.intOrNull ?: 0).coerceAtLeast(0),
+                        learnedCount = (dObj["marked"]?.jsonPrimitive?.intOrNull ?: 0).coerceAtLeast(0),
+                        reviewedCount = 0,
+                        studySeconds = 0,
                     ),
                 )
             }
@@ -541,17 +969,68 @@ object DictImporterExporter {
         return FullBackupData(
             progress = progressList,
             dailyStats = dailyList.sortedBy { it.dateKey },
+            settings = null,
+            customBooks = emptyList(),
+            wordbooks = buildDefaultVocabWordbooks(favEntries),
+            isLegacyWordbookFormat = true,
         )
     }
 
-    private fun DisplaySettings.toBackupItem(): BackupSettingsItem = BackupSettingsItem(
+    private fun buildDefaultVocabWordbooks(favEntries: Map<String, Long>): List<WordbookBackupItem> {
+        if (favEntries.isEmpty()) return emptyList()
+        return listOf(
+            WordbookBackupItem(
+                id = WordbookIds.DEFAULT_VOCAB,
+                name = WordbookIds.DEFAULT_VOCAB_NAME,
+                isDefault = true,
+                createdMillis = 0L,
+                entries = favEntries.map { (wordLower, addedMillis) ->
+                    WordbookBackupEntry(wordLower = wordLower, addedMillis = addedMillis)
+                },
+            ),
+        )
+    }
+
+    private fun decodeCustomBooks(items: List<BackupCustomBookItem>): List<CustomBookBundle> {
+        return items.mapNotNull { b ->
+            val entries = b.words.mapNotNull { item ->
+                val w = cleanText(item.word)
+                if (w.isEmpty() || item.trans.isEmpty()) return@mapNotNull null
+                WordEntry(
+                    id = 0L,
+                    dictKey = b.dictKey,
+                    word = w,
+                    wordLower = w.lowercase(),
+                    usPhonetic = cleanPhonetic(item.us),
+                    ukPhonetic = cleanPhonetic(item.uk),
+                    trans = item.trans,
+                    sentences = item.sentences,
+                    exams = item.exams,
+                )
+            }
+            if (entries.isEmpty()) null else CustomBookBundle(b.dictKey, b.name.ifBlank { "自定义词库" }, entries)
+        }
+    }
+
+    private fun epochMillisToDateKey(
+        millis: Long,
+        today: LocalDate,
+        zone: ZoneId,
+    ): String {
+        val date = if (millis > 0L) {
+            Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
+        } else {
+            today
+        }
+        return StatsCalculator.formatDate(date)
+    }
+
+    private fun DisplaySettings.toBackupItemV3(): BackupSettingsItemV3 = BackupSettingsItemV3(
         dictKey = dictKey,
         displayMode = displayMode.name,
         staySec = staySec,
         scrollSpeedDp = scrollSpeedDp,
         playOrder = playOrder.name,
-        skipKnown = skipKnown,
-        boostUnknown = boostUnknown,
         autoSpeak = autoSpeak,
         tapToSpeak = tapToSpeak,
         accent = accent.name,
@@ -559,35 +1038,67 @@ object DictImporterExporter {
         hidePron = hidePron,
         hideTrans = hideTrans,
         duckAudio = duckAudio,
+        themeMode = themeMode.name,
         themePreset = themePreset.name,
+        sessionMode = sessionMode.name,
+        userNickname = userNickname,
         fontSizeSp = fontSizeSp,
         barOpacity = barOpacity,
         barWidthFraction = barWidthFraction,
         barButtonsMask = barButtons.toMask(),
-        dailyGoal = dailyGoal,
         autoDockLandscape = autoDockLandscape,
         lockPosition = lockPosition,
         bootReminder = bootReminder,
     )
 
-    private fun BackupSettingsItem.toDisplaySettings(): DisplaySettings {
+    private fun BackupSettingsItemV3.toDisplaySettings(): DisplaySettings {
         val d = DisplaySettings()
         return DisplaySettings(
             dictKey = dictKey.ifBlank { d.dictKey },
-            displayMode = runCatching { DisplayMode.valueOf(displayMode) }.getOrDefault(d.displayMode),
+            displayMode = enumOrDefault(displayMode, d.displayMode),
             staySec = staySec,
             scrollSpeedDp = scrollSpeedDp,
-            playOrder = runCatching { PlayOrder.valueOf(playOrder) }.getOrDefault(d.playOrder),
-            skipKnown = skipKnown,
-            boostUnknown = boostUnknown,
+            playOrder = enumOrDefault(playOrder, d.playOrder),
+            sessionMode = enumOrDefault(sessionMode, d.sessionMode),
             autoSpeak = autoSpeak,
             tapToSpeak = tapToSpeak,
-            accent = runCatching { Accent.valueOf(accent) }.getOrDefault(d.accent),
+            accent = enumOrDefault(accent, d.accent),
             speechRate = speechRate,
             hidePron = hidePron,
             hideTrans = hideTrans,
             duckAudio = duckAudio,
-            themePreset = runCatching { ThemePreset.valueOf(themePreset) }.getOrDefault(d.themePreset),
+            themeMode = enumOrDefault(themeMode, d.themeMode),
+            themePreset = enumOrDefault(themePreset, d.themePreset),
+            userNickname = userNickname.ifBlank { d.userNickname },
+            fontSizeSp = fontSizeSp,
+            barOpacity = barOpacity,
+            barWidthFraction = barWidthFraction,
+            barButtons = BarButtons.fromMask(barButtonsMask),
+            autoDockLandscape = autoDockLandscape,
+            lockPosition = lockPosition,
+            bootReminder = bootReminder,
+        ).clamped()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun BackupSettingsItem.toDisplaySettings(): DisplaySettings {
+        val d = DisplaySettings()
+        return DisplaySettings(
+            dictKey = dictKey.ifBlank { d.dictKey },
+            displayMode = enumOrDefault(displayMode, d.displayMode),
+            staySec = staySec,
+            scrollSpeedDp = scrollSpeedDp,
+            playOrder = enumOrDefault(playOrder, d.playOrder),
+            skipKnown = skipKnown,
+            boostUnknown = boostUnknown,
+            autoSpeak = autoSpeak,
+            tapToSpeak = tapToSpeak,
+            accent = enumOrDefault(accent, d.accent),
+            speechRate = speechRate,
+            hidePron = hidePron,
+            hideTrans = hideTrans,
+            duckAudio = duckAudio,
+            themePreset = enumOrDefault(themePreset, d.themePreset),
             fontSizeSp = fontSizeSp,
             barOpacity = barOpacity,
             barWidthFraction = barWidthFraction,
@@ -597,6 +1108,10 @@ object DictImporterExporter {
             lockPosition = lockPosition,
             bootReminder = bootReminder,
         ).clamped()
+    }
+
+    private inline fun <reified T : Enum<T>> enumOrDefault(raw: String, fallback: T): T {
+        return runCatching { enumValueOf<T>(raw) }.getOrDefault(fallback)
     }
 
     private fun cleanText(value: String?): String {
