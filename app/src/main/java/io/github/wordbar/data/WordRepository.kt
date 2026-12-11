@@ -11,7 +11,6 @@ import io.github.wordbar.data.user.WordProgressEntity
 import io.github.wordbar.data.user.WordbookCountRow
 import io.github.wordbar.data.user.WordbookEntity
 import io.github.wordbar.data.user.WordbookEntryEntity
-import io.github.wordbar.engine.SpacedRepetition
 import io.github.wordbar.model.ActiveBookProgress
 import io.github.wordbar.model.DailyStat
 import io.github.wordbar.model.DateWordCount
@@ -273,7 +272,7 @@ class RoomWordRepository(
 
         @Suppress("DEPRECATION")
         if (VirtualDictKeys.isVirtual(dictKey)) {
-            val targetLowers = resolveVirtualLowers(dictKey, allProgressList)
+            val targetLowers = resolveVirtualLowers(dictKey)
             val resolvedIds = mutableListOf<Long>()
             val progressById = HashMap<Long, WordProgress>()
             val seen = HashSet<String>()
@@ -332,12 +331,8 @@ class RoomWordRepository(
     @Suppress("DEPRECATION")
     private suspend fun resolveVirtualLowers(
         dictKey: String,
-        allProgressList: List<WordProgress>? = null,
     ): List<String> = when (dictKey) {
-        VirtualDictKeys.DUE_REVIEW -> {
-            val list = allProgressList ?: getAllProgress()
-            SpacedRepetition.sortDueWordLowers(list)
-        }
+        VirtualDictKeys.DUE_REVIEW -> emptyList()
         VirtualDictKeys.FAVORITES -> userDao.getWordbookWordLowers(WordbookIds.DEFAULT_VOCAB)
         VirtualDictKeys.UNKNOWN -> emptyList()
         VirtualDictKeys.KNOWN -> userDao.getAllLearnedProgress().map { it.wordLower }

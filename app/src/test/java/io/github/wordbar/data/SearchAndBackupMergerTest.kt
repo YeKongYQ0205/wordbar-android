@@ -1,8 +1,6 @@
 package io.github.wordbar.data
 
-import io.github.wordbar.engine.SpacedRepetition
 import io.github.wordbar.model.DailyStat
-import io.github.wordbar.model.MasteryStatus
 import io.github.wordbar.model.TransItem
 import io.github.wordbar.model.WordEntry
 import io.github.wordbar.model.WordProgress
@@ -255,28 +253,5 @@ class SearchAndBackupMergerTest {
         assertEquals(WordbookIds.DEFAULT_VOCAB, emptyMerged[0].id)
         assertTrue(emptyMerged[0].isDefault)
         assertNull(emptyMerged[0].entries.firstOrNull())
-    }
-
-    @Test
-    fun spacedRepetitionEvaluatesUnknownAndKnownIntervalsAndUrgency() {
-        val now = 10_000_000_000L
-        val hour = 3_600_000L
-        val day = 24L * hour
-
-        val freshKnown = WordProgress("a", MasteryStatus.KNOWN, seenCount = 1, lastUpdatedMillis = now - 6 * hour)
-        val dueKnown = WordProgress("b", MasteryStatus.KNOWN, seenCount = 1, lastUpdatedMillis = now - 2 * day)
-        val dueUnknownHighStreak = WordProgress("c", MasteryStatus.UNKNOWN, unknownStreak = 3, lastUpdatedMillis = now - 20 * 60_000L)
-        val freshUnknownLowStreak = WordProgress("d", MasteryStatus.UNKNOWN, unknownStreak = 1, lastUpdatedMillis = now - 20 * 60_000L)
-
-        assertFalse(SpacedRepetition.isDue(freshKnown, now))
-        assertTrue(SpacedRepetition.isDue(dueKnown, now))
-        assertTrue(SpacedRepetition.isDue(dueUnknownHighStreak, now))
-        assertFalse(SpacedRepetition.isDue(freshUnknownLowStreak, now))
-
-        val sorted = SpacedRepetition.sortDueWordLowers(
-            listOf(freshKnown, dueKnown, dueUnknownHighStreak, freshUnknownLowStreak),
-            nowMillis = now,
-        )
-        assertEquals(listOf("c", "b"), sorted)
     }
 }
