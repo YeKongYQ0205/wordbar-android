@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,7 +31,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import io.github.wordbar.di.AppContainer
 import io.github.wordbar.ui.components.BounceSurface
 import io.github.wordbar.ui.components.bounceClickable
+import io.github.wordbar.ui.stats.DictPickerSheet
 
 private val TealIconTint = Color(0xFF14B8A6)
 private val AmberIconTint = Color(0xFFD4921D)
@@ -65,6 +70,7 @@ fun LibraryTabScreen(
     val activeBookProgress by remember(container, settings.dictKey) {
         container.wordRepository.observeActiveBookProgress(settings.dictKey)
     }.collectAsState(initial = null)
+    var showDictPicker by rememberSaveable { mutableStateOf(false) }
     val activeBookTotal = activeBookProgress?.totalCount ?: snapshot.activeBookTotalCount
 
     val today = rememberCurrentLocalDate()
@@ -94,22 +100,51 @@ fun LibraryTabScreen(
             .padding(horizontal = 18.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        BounceSurface(
-            onClick = onOpenActiveBook,
+        Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = cardShape,
             color = MaterialTheme.colorScheme.surface,
             border = cardBorder,
-            pressedScale = 0.98f,
-            contentAlignment = Alignment.CenterStart,
         ) {
-            LibraryEntryRowContent(
-                icon = Icons.AutoMirrored.Rounded.MenuBook,
-                iconTint = TealIconTint,
-                iconBackground = TealIconTint.copy(alpha = 0.14f),
-                title = "在学词书",
-                trailingCount = "$activeBookTotal 词",
-            )
+            Column {
+                Box(Modifier.fillMaxWidth().bounceClickable(pressedScale = 0.985f, onClick = onOpenActiveBook)) {
+                    LibraryEntryRowContent(
+                        icon = Icons.AutoMirrored.Rounded.MenuBook,
+                        iconTint = TealIconTint,
+                        iconBackground = TealIconTint.copy(alpha = 0.14f),
+                        title = "在学词书",
+                        trailingCount = "$activeBookTotal 词",
+                    )
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bounceClickable(pressedScale = 0.985f) { showDictPicker = true }
+                        .heightIn(min = 52.dp)
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = activeBookProgress?.dictName ?: snapshot.dictName,
+                        modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp,
+                    )
+                    Text(
+                        text = "换本词书",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
         }
 
         Surface(
@@ -173,6 +208,13 @@ fun LibraryTabScreen(
                 trailingCount = "$wordbookCount 本",
             )
         }
+    }
+    if (showDictPicker) {
+        DictPickerSheet(
+            container = container,
+            activeDictKey = settings.dictKey,
+            onDismiss = { showDictPicker = false },
+        )
     }
 }
 

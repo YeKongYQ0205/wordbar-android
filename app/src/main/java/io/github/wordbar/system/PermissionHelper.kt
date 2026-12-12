@@ -60,7 +60,22 @@ object PermissionHelper {
             "package:${context.packageName}".toUri(),
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    fun installTtsDataIntent(): Intent =
-        Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun openSpeechSettings(context: Context, installVoice: Boolean): Boolean {
+        val actions = buildList {
+            if (installVoice) add(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)
+            add("com.android.settings.TTS_SETTINGS")
+            add(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            add(Settings.ACTION_SETTINGS)
+        }
+        return actions.any { action ->
+            try {
+                context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            } catch (_: android.content.ActivityNotFoundException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+        }
+    }
 }

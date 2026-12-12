@@ -76,16 +76,16 @@ class SettingsClampTest {
     }
 
     @Test
-    fun defaultBarButtonsKeepV2MinimalPreset() {
+    fun defaultBarOnlyHasPauseAndFavorite() {
         val defaults = BarButtons.DEFAULT
         assertFalse(defaults.showPrev)
         assertTrue(defaults.showPause)
         assertFalse(defaults.showNext)
         assertTrue(defaults.showFavorite)
         assertFalse(defaults.showSettings)
-        assertTrue(defaults.showDock)
+        assertFalse(defaults.showDock)
         assertFalse(defaults.showSpeak)
-        assertEquals(3, defaults.enabledCount())
+        assertEquals(2, defaults.enabledCount())
         assertEquals(defaults, BarButtons.fromMask(defaults.toMask()))
     }
 

@@ -56,6 +56,7 @@ import io.github.wordbar.ui.library.RecentLearnedScreen
 import io.github.wordbar.ui.library.WordbookDetailScreen
 import io.github.wordbar.ui.library.WordbooksScreen
 import io.github.wordbar.ui.search.SearchScreen
+import io.github.wordbar.ui.settings.SettingsPage
 import io.github.wordbar.ui.settings.SettingsScreen
 import io.github.wordbar.ui.stats.StatsScreen
 import java.net.URLDecoder
@@ -68,6 +69,9 @@ object AppRoutes {
     const val TABS = "tabs"
     const val SEARCH = "search"
     const val SETTINGS = "settings"
+
+    fun settingsPage(page: SettingsPage): String =
+        if (page == SettingsPage.INDEX) SETTINGS else "$SETTINGS/${page.name.lowercase()}"
 
     const val WORD_DETAIL_ARG = "wordLower"
     const val WORD_DETAIL = "word_detail/{$WORD_DETAIL_ARG}"
@@ -210,13 +214,18 @@ fun MainNavHost(
             }
         }
 
-        composable(AppRoutes.SETTINGS) {
-            OpaqueRouteSurface {
-                SettingsScreen(
-                    container = container,
-                    onBack = { popSafely(AppRoutes.SETTINGS) },
-                    onPinWidgetClick = onPinWidgetClick,
-                )
+        SettingsPage.entries.forEach { page ->
+            val route = AppRoutes.settingsPage(page)
+            composable(route) {
+                OpaqueRouteSurface {
+                    SettingsScreen(
+                        container = container,
+                        page = page,
+                        onOpenPage = { navigateSingleTop(AppRoutes.settingsPage(it)) },
+                        onBack = { popSafely(route) },
+                        onPinWidgetClick = onPinWidgetClick,
+                    )
+                }
             }
         }
 

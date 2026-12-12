@@ -103,14 +103,12 @@ object OverlayGeometry {
         return Pair(x.coerceIn(safeLeft, maxX), y.coerceIn(safeTop, maxY))
     }
 
-    fun shouldExpandUpward(
-        barTopY: Int,
-        barHeight: Int,
-        estimatedCardHeight: Int,
-        safeBottom: Int,
-    ): Boolean {
-        val spaceBelow = safeBottom - (barTopY + barHeight)
-        return spaceBelow < estimatedCardHeight
+    data class PanelSpace(val above: Boolean, val heightPx: Int)
+
+    fun panelSpace(barTopY: Int, barHeight: Int, safeTop: Int, safeBottom: Int): PanelSpace {
+        val above = (barTopY - safeTop).coerceAtLeast(0)
+        val below = (safeBottom - barTopY - barHeight).coerceAtLeast(0)
+        return PanelSpace(above > below, maxOf(above, below))
     }
 
     fun computeDragPosition(

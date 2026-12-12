@@ -7,13 +7,14 @@ enum class ThemePreset { BLUE, PURPLE, GREEN, ORANGE, DARK, DYNAMIC }
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class StudySessionMode { LEARN, REVIEW }
 
+/** Legacy preference/backup format. The visible bar always uses pause and favorite. */
 data class BarButtons(
     val showPrev: Boolean = false,
     val showPause: Boolean = true,
     val showNext: Boolean = false,
     val showFavorite: Boolean = true,
     val showSettings: Boolean = false,
-    val showDock: Boolean = true,
+    val showDock: Boolean = false,
     val showSpeak: Boolean = false,
 ) {
     fun enabledCount(): Int {

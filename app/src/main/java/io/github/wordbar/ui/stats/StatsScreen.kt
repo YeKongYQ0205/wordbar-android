@@ -660,7 +660,7 @@ private fun StudyBarChart(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DictPickerSheet(
+internal fun DictPickerSheet(
     container: AppContainer,
     activeDictKey: String,
     onDismiss: () -> Unit,

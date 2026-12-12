@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import io.github.wordbar.model.Accent
@@ -60,35 +62,39 @@ class AndroidSpeechEngine(
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Synchronized
     private fun ensureInit() {
         if (tts != null) return
-        synchronized(this) {
-            if (tts != null) return
-            runCatching {
-                val holder = arrayOfNulls<TextToSpeech>(1)
-                var syncInitStatus: Int? = null
-                val created = TextToSpeech(appContext) { status ->
-                    val engine = holder[0] ?: tts
-                    if (engine != null) {
-                        onTtsInitialized(engine, status)
-                    } else {
-                        syncInitStatus = status
+        _availability.value = TtsAvailability.INITIALIZING
+        runCatching {
+            // Some engines report failure inside the constructor. Defer until assignment
+            // and ignore callbacks from an engine replaced by a retry.
+            lateinit var created: TextToSpeech
+            created = TextToSpeech(appContext) { status ->
+                mainHandler.post {
+                    synchronized(this) {
+                        if (tts === created) onTtsInitialized(created, status)
                     }
                 }
-                holder[0] = created
-                tts = created
-                syncInitStatus?.let { status ->
-                    onTtsInitialized(created, status)
-                }
-            }.onFailure {
-                _availability.value = TtsAvailability.UNAVAILABLE
             }
-        }
+            tts = created
+        }.onFailure { failInit() }
+    }
+
+    private fun failInit() {
+        initialized = false
+        pendingSpeak = null
+        val failed = tts
+        tts = null
+        runCatching { failed?.shutdown() }
+        _availability.value = TtsAvailability.UNAVAILABLE
     }
 
     private fun onTtsInitialized(engine: TextToSpeech, status: Int) {
         if (status != TextToSpeech.SUCCESS) {
-            _availability.value = TtsAvailability.UNAVAILABLE
+            failInit()
             return
         }
         initialized = true
@@ -117,35 +123,35 @@ class AndroidSpeechEngine(
         }
     }
 
+    private fun englishLocale(engine: TextToSpeech, accent: Accent): Locale? {
+        val locales = if (accent == Accent.UK) listOf(Locale.UK, Locale.US, Locale.ENGLISH)
+            else listOf(Locale.US, Locale.UK, Locale.ENGLISH)
+        return locales.firstOrNull { engine.isLanguageAvailable(it) >= TextToSpeech.LANG_AVAILABLE }
+    }
+
     private fun evaluateEnglishVoice(engine: TextToSpeech): Boolean {
-        val usAvail = engine.isLanguageAvailable(Locale.US)
-        val ukAvail = engine.isLanguageAvailable(Locale.UK)
-        val hasEnglish = usAvail >= TextToSpeech.LANG_AVAILABLE || ukAvail >= TextToSpeech.LANG_AVAILABLE
-        _availability.value = if (hasEnglish) {
-            TtsAvailability.READY
-        } else {
-            TtsAvailability.MISSING_ENGLISH_VOICE
+        val hasEnglish = runCatching { englishLocale(engine, Accent.US) != null }.getOrElse {
+            failInit()
+            return false
         }
+        _availability.value = if (hasEnglish) TtsAvailability.READY else TtsAvailability.MISSING_ENGLISH_VOICE
         return hasEnglish
     }
 
-    fun warmUp() {
+    @Synchronized
+    fun recheckAvailability() {
+        if (_availability.value == TtsAvailability.INITIALIZING && tts != null) return
+        // The system may have installed voice data or switched the default engine.
+        release()
         ensureInit()
     }
 
-    fun recheckAvailability() {
-        val engine = tts
-        if (engine != null && initialized) {
-            runCatching { evaluateEnglishVoice(engine) }
-        } else {
-            ensureInit()
-        }
-    }
-
+    @Synchronized
     override fun speak(text: String, accent: Accent, duckAudio: Boolean, speechRate: Float) {
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
         ensureInit()
+        if (tts == null) return
         if (!initialized) {
             pendingSpeak = PendingSpeak(cleaned, accent, duckAudio, speechRate)
             return
@@ -157,14 +163,11 @@ class AndroidSpeechEngine(
     private fun speakInternal(text: String, accent: Accent, duckAudio: Boolean, speechRate: Float) {
         val engine = tts ?: return
         runCatching {
-            val targetLocale = if (accent == Accent.UK) Locale.UK else Locale.US
-            val fallbackLocale = if (accent == Accent.UK) Locale.US else Locale.UK
-            val locale = when {
-                engine.isLanguageAvailable(targetLocale) >= TextToSpeech.LANG_AVAILABLE -> targetLocale
-                engine.isLanguageAvailable(fallbackLocale) >= TextToSpeech.LANG_AVAILABLE -> fallbackLocale
-                else -> Locale.ENGLISH
+            val locale = englishLocale(engine, accent)
+            if (locale == null || engine.setLanguage(locale) < TextToSpeech.LANG_AVAILABLE) {
+                _availability.value = TtsAvailability.MISSING_ENGLISH_VOICE
+                return
             }
-            engine.language = locale
             engine.setSpeechRate(speechRate.coerceIn(0.60f, 1.40f))
             val utteranceId = "wb_${utteranceCounter.incrementAndGet()}"
             activeUtteranceId = utteranceId
@@ -173,10 +176,12 @@ class AndroidSpeechEngine(
             }
             val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             if (result != TextToSpeech.SUCCESS) {
+                _availability.value = TtsAvailability.UNAVAILABLE
                 activeUtteranceId = null
                 abandonFocus()
             }
         }.onFailure {
+            _availability.value = TtsAvailability.UNAVAILABLE
             activeUtteranceId = null
             abandonFocus()
         }
@@ -209,12 +214,15 @@ class AndroidSpeechEngine(
         }
     }
 
+    @Synchronized
     override fun stop() {
+        pendingSpeak = null
         activeUtteranceId = null
         runCatching { tts?.stop() }
         abandonFocus()
     }
 
+    @Synchronized
     override fun release() {
         stop()
         runCatching { tts?.shutdown() }

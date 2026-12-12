@@ -5,9 +5,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,8 +37,9 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Widgets
@@ -97,7 +96,6 @@ import io.github.wordbar.model.ThemeMode
 import io.github.wordbar.model.ThemePreset
 import io.github.wordbar.overlay.ui.FloatingBarContent
 import io.github.wordbar.system.PermissionHelper
-import io.github.wordbar.system.RomGuideProvider
 import io.github.wordbar.ui.components.bounceClickable
 import io.github.wordbar.ui.theme.ThemePalette
 import kotlinx.coroutines.Dispatchers
@@ -110,13 +108,21 @@ import kotlin.math.roundToInt
 
 private val GrantedGreen = Color(0xFF22A06B)
 
-/**
- * Minimalist user profile and settings sub-page pushed from the Home top-left avatar.
- */
+enum class SettingsPage(val title: String) {
+    INDEX("设置"),
+    APPEARANCE("外观与主题"),
+    PLAYBACK("悬浮条与切词"),
+    SPEECH("发音与朗读"),
+    SYSTEM("小组件与权限"),
+    DATA("数据管理"),
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     container: AppContainer,
+    page: SettingsPage,
+    onOpenPage: (SettingsPage) -> Unit,
     onBack: () -> Unit,
     onPinWidgetClick: (() -> Unit)? = null,
 ) {
@@ -127,23 +133,18 @@ fun SettingsScreen(
     val settings by container.coordinator.settings.collectAsState()
     val snapshot by container.coordinator.snapshot.collectAsState()
     val ttsState by container.speechEngine.availability.collectAsState()
-    val romGuide = remember { RomGuideProvider.currentGuide() }
 
     var permStatus by remember { mutableStateOf(PermissionHelper.inspect(context)) }
-    var guideExpanded by remember { mutableStateOf(false) }
+    var showSpeechHelp by remember { mutableStateOf(false) }
     var showNicknameDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<FullBackupData?>(null) }
     var restoreExtras by remember { mutableStateOf(true) }
 
-    LaunchedEffect(Unit) {
-        container.speechEngine.warmUp()
-    }
-
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, page) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                container.speechEngine.recheckAvailability()
+                if (page == SettingsPage.SPEECH) container.speechEngine.recheckAvailability()
                 permStatus = PermissionHelper.inspect(context)
             }
         }
@@ -267,10 +268,17 @@ fun SettingsScreen(
                     .padding(horizontal = 12.dp, vertical = 6.dp)
                     .height(48.dp),
             ) {
+                Text(
+                    text = page.title,
+                    modifier = Modifier.align(Alignment.Center),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .bounceClickable(pressedScale = 0.90f, onClick = onBack),
                     contentAlignment = Alignment.Center,
@@ -292,475 +300,436 @@ fun SettingsScreen(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // Centered minimalist avatar & editable local nickname
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(68.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer)
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
-                            .bounceClickable(pressedScale = 0.94f) { showNicknameDialog = true },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (avatarInitial != null) {
-                            Text(
-                                text = avatarInitial,
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Person,
-                                contentDescription = "用户头像",
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(34.dp),
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .bounceClickable(pressedScale = 0.96f) { showNicknameDialog = true }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = settings.userNickname,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "编辑昵称",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
-                }
-
-                // Card 1: 外观主题
-                SettingsGroupCard(title = "外观主题") {
-                    SegmentedRow(
-                        options = listOf(
-                            ThemeMode.SYSTEM to "跟随系统",
-                            ThemeMode.LIGHT to "浅色",
-                            ThemeMode.DARK to "深色",
-                        ),
-                        selected = settings.themeMode,
-                        onSelect = { mode -> update { it.copy(themeMode = mode) } },
-                    )
-
-                    SettingsDivider()
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        ThemePreset.entries.forEach { preset ->
-                            val pal = ThemePalette.resolve(preset, context)
-                            val selected = settings.themePreset == preset
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .bounceClickable(pressedScale = 0.92f) {
-                                        update { it.copy(themePreset = preset) }
-                                    }
-                                    .padding(horizontal = 2.dp, vertical = 2.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .background(Brush.linearGradient(listOf(pal.start, pal.end)))
-                                        .then(
-                                            if (selected) {
-                                                Modifier.border(
-                                                    2.5.dp,
-                                                    MaterialTheme.colorScheme.onSurface,
-                                                    CircleShape,
-                                                )
-                                            } else {
-                                                Modifier
-                                            },
-                                        ),
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = pal.label,
-                                    fontSize = 10.sp,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                )
-                            }
-                        }
-                    }
-
-                    FloatingBarContent(
-                        snapshot = snapshot.copy(toastMessage = null),
-                        settings = settings,
-                        isExpanded = false,
-                        isScreenInteractive = false,
-                        autoAdvance = false,
-                        onTapBar = { container.coordinator.speakCurrent() },
-                        onLongPressBar = {},
-                        onSwipeNext = {},
-                        onSwipePrev = {},
-                        onDragStart = { Pair(0, 0) },
-                        onDragTo = { _, _ -> },
-                        onDragEnd = {},
-                        onPrev = {},
-                        onTogglePause = {},
-                        onNext = {},
-                        onSpeak = { container.coordinator.speakCurrent() },
-                        onToggleFavorite = {},
-                        onOpenSettings = {},
-                        onDockToEdge = {},
-                        onToastConsumed = {},
-                    )
-                }
-
-                // Card 2: 悬浮条与发音
-                SettingsGroupCard(title = "悬浮条与发音") {
-                    SegmentedRow(
-                        options = listOf(
-                            DisplayMode.SCROLL to "跑马灯滚动",
-                            DisplayMode.FLASH to "定时静止",
-                        ),
-                        selected = settings.displayMode,
-                        onSelect = { mode -> update { it.copy(displayMode = mode) } },
-                    )
-
-                    if (settings.displayMode == DisplayMode.SCROLL) {
-                        SliderRow(
-                            label = "滚动速度",
-                            value = settings.scrollSpeedDp.toFloat(),
-                            range = 20f..140f,
-                            formatValue = { "${it.roundToInt()} dp/s" },
-                            onChange = { v -> update { it.copy(scrollSpeedDp = v.roundToInt()) } },
-                        )
-                    } else {
-                        SliderRow(
-                            label = "停留秒数",
-                            value = settings.staySec.toFloat(),
-                            range = 2f..60f,
-                            formatValue = { "${it.roundToInt()} 秒" },
-                            onChange = { v -> update { it.copy(staySec = v.roundToInt()) } },
-                        )
-                    }
-
-                    SegmentedRow(
-                        options = listOf(
-                            PlayOrder.RAND to "随机乱序",
-                            PlayOrder.SEQ to "词书顺序",
-                        ),
-                        selected = settings.playOrder,
-                        onSelect = { order -> update { it.copy(playOrder = order) } },
-                    )
-
-                    MinimalSwitchRow(
-                        title = "自测遮义",
-                        checked = settings.hideTrans,
-                        onCheckedChange = { on -> update { it.copy(hideTrans = on) } },
-                    )
-
-                    SliderRow(
-                        label = "字号",
-                        value = settings.fontSizeSp.toFloat(),
-                        range = 12f..22f,
-                        formatValue = { "${it.roundToInt()} sp" },
-                        onChange = { v -> update { it.copy(fontSizeSp = v.roundToInt()) } },
-                    )
-                    SliderRow(
-                        label = "透明度",
-                        value = settings.barOpacity,
-                        range = 0.50f..1.00f,
-                        formatValue = { "${(it * 100).roundToInt()}%" },
-                        onChange = { v -> update { it.copy(barOpacity = v) } },
-                    )
-                    SliderRow(
-                        label = "宽度",
-                        value = settings.barWidthFraction,
-                        range = 0.60f..0.98f,
-                        formatValue = { "${(it * 100).roundToInt()}%" },
-                        onChange = { v -> update { it.copy(barWidthFraction = v) } },
-                    )
-
-                    SettingsDivider()
-
-                    val b = settings.barButtons
-                    Text(
-                        text = "悬浮条按钮",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        ButtonToggleChip("上一个", b.showPrev) {
-                            update { it.copy(barButtons = it.barButtons.copy(showPrev = !it.barButtons.showPrev)) }
-                        }
-                        ButtonToggleChip("暂停", b.showPause) {
-                            update { it.copy(barButtons = it.barButtons.copy(showPause = !it.barButtons.showPause)) }
-                        }
-                        ButtonToggleChip("下一个", b.showNext) {
-                            update { it.copy(barButtons = it.barButtons.copy(showNext = !it.barButtons.showNext)) }
-                        }
-                        ButtonToggleChip("朗读", b.showSpeak) {
-                            update { it.copy(barButtons = it.barButtons.copy(showSpeak = !it.barButtons.showSpeak)) }
-                        }
-                        ButtonToggleChip("收藏", b.showFavorite) {
-                            update { it.copy(barButtons = it.barButtons.copy(showFavorite = !it.barButtons.showFavorite)) }
-                        }
-                        ButtonToggleChip("设置", b.showSettings) {
-                            update { it.copy(barButtons = it.barButtons.copy(showSettings = !it.barButtons.showSettings)) }
-                        }
-                        ButtonToggleChip("收边", b.showDock) {
-                            update { it.copy(barButtons = it.barButtons.copy(showDock = !it.barButtons.showDock)) }
-                        }
-                    }
-
-                    SettingsDivider()
-
-                    SegmentedRow(
-                        options = listOf(
-                            Accent.US to "美音",
-                            Accent.UK to "英音",
-                        ),
-                        selected = settings.accent,
-                        onSelect = { acc -> update { it.copy(accent = acc) } },
-                    )
-
-                    SliderRow(
-                        label = "语速",
-                        value = settings.speechRate,
-                        range = 0.60f..1.40f,
-                        formatValue = { String.format(Locale.US, "%.2fx", it) },
-                        onChange = { v -> update { it.copy(speechRate = (v * 20f).roundToInt() / 20f) } },
-                    )
-
-                    MinimalSwitchRow(
-                        title = "切词自动发音",
-                        checked = settings.autoSpeak,
-                        onCheckedChange = { on -> update { it.copy(autoSpeak = on) } },
-                    )
-                    MinimalSwitchRow(
-                        title = "单击朗读",
-                        checked = settings.tapToSpeak,
-                        onCheckedChange = { on -> update { it.copy(tapToSpeak = on) } },
-                    )
-                    MinimalSwitchRow(
-                        title = "压低背景音",
-                        checked = settings.duckAudio,
-                        onCheckedChange = { on -> update { it.copy(duckAudio = on) } },
-                    )
-                    MinimalSwitchRow(
-                        title = "静音并隐藏音标",
-                        checked = settings.hidePron,
-                        onCheckedChange = { on -> update { it.copy(hidePron = on) } },
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        val (ttsLabel, ttsColor) = when (ttsState) {
-                            TtsAvailability.READY -> "TTS 可用" to GrantedGreen
-                            TtsAvailability.INITIALIZING -> "TTS 初始化中" to MaterialTheme.colorScheme.onSurfaceVariant
-                            TtsAvailability.MISSING_ENGLISH_VOICE -> "缺少英文语音包" to MaterialTheme.colorScheme.error
-                            TtsAvailability.UNAVAILABLE -> "TTS 不可用" to MaterialTheme.colorScheme.error
-                        }
-                        Text(
-                            text = ttsLabel,
-                            fontSize = 13.sp,
-                            color = ttsColor,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CompactActionPill(
-                                label = "试听",
-                                icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                                onClick = {
-                                    if (settings.hidePron) {
-                                        Toast.makeText(context, "请先关闭静音", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        container.coordinator.speakText(snapshot.currentWord?.word ?: "resilient")
-                                    }
-                                },
-                            )
-                            if (ttsState == TtsAvailability.MISSING_ENGLISH_VOICE ||
-                                ttsState == TtsAvailability.UNAVAILABLE
-                            ) {
-                                CompactActionPill(
-                                    label = "安装语音",
-                                    onClick = { launchSystemIntent(PermissionHelper.installTtsDataIntent()) },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Card 3: 小组件与系统
-                SettingsGroupCard(title = "小组件与系统") {
-                    if (onPinWidgetClick != null) {
-                        SettingsActionRow(
-                            icon = Icons.Rounded.Widgets,
-                            title = "添加桌面小组件",
-                            onClick = onPinWidgetClick,
-                        )
-                        SettingsDivider()
-                    }
-
-                    PermissionStatusRow(
-                        title = "悬浮窗权限",
-                        granted = permStatus.overlayGranted,
-                        grantedLabel = "已开启",
-                        pendingLabel = "去开启",
-                        onClick = { launchSystemIntent(PermissionHelper.overlaySettingsIntent(context)) },
-                    )
-                    PermissionStatusRow(
-                        title = "通知权限",
-                        granted = permStatus.notificationGranted,
-                        grantedLabel = "已开启",
-                        pendingLabel = "去开启",
-                        onClick = { launchSystemIntent(PermissionHelper.notificationSettingsIntent(context)) },
-                    )
-                    PermissionStatusRow(
-                        title = "电池优化",
-                        granted = permStatus.batteryOptimizationIgnored,
-                        grantedLabel = "不受限制",
-                        pendingLabel = "去设置",
-                        onClick = { launchSystemIntent(PermissionHelper.batteryOptimizationSettingsIntent()) },
-                    )
-
-                    SettingsDivider()
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .bounceClickable(pressedScale = 0.985f) { guideExpanded = !guideExpanded }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "${romGuide.brandLabel} 保活步骤",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            imageVector = if (guideExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (guideExpanded) "收起" else "展开",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = guideExpanded,
-                        enter = expandVertically(),
-                        exit = shrinkVertically(),
-                    ) {
+                when (page) {
+                    SettingsPage.INDEX -> {
+                        // Centered minimalist avatar & editable local nickname
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                .padding(top = 4.dp, bottom = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            romGuide.steps.forEachIndexed { idx, step ->
+                            Box(
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
+                                    .bounceClickable(pressedScale = 0.94f) { showNicknameDialog = true },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (avatarInitial != null) {
+                                    Text(
+                                        text = avatarInitial,
+                                        fontSize = 26.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Person,
+                                        contentDescription = "用户头像",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(34.dp),
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .bounceClickable(pressedScale = 0.96f) { showNicknameDialog = true }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 Text(
-                                    text = "${idx + 1}. $step",
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 18.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = settings.userNickname,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "编辑昵称",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp),
                                 )
                             }
                         }
+
+                        SettingsGroupCard {
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Palette,
+                                title = SettingsPage.APPEARANCE.title,
+                                subtitle = "主题配色、字号、透明度和宽度",
+                                onClick = { onOpenPage(SettingsPage.APPEARANCE) },
+                            )
+                            SettingsDivider()
+                            SettingsActionRow(
+                                icon = Icons.Rounded.PlayCircleOutline,
+                                title = SettingsPage.PLAYBACK.title,
+                                subtitle = "切词速度、顺序和手势",
+                                onClick = { onOpenPage(SettingsPage.PLAYBACK) },
+                            )
+                            SettingsDivider()
+                            SettingsActionRow(
+                                icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                                title = SettingsPage.SPEECH.title,
+                                subtitle = "英美音、语速和自动朗读",
+                                onClick = { onOpenPage(SettingsPage.SPEECH) },
+                            )
+                            SettingsDivider()
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Widgets,
+                                title = SettingsPage.SYSTEM.title,
+                                subtitle = "桌面小组件、悬浮窗和通知",
+                                onClick = { onOpenPage(SettingsPage.SYSTEM) },
+                            )
+                            SettingsDivider()
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Backup,
+                                title = SettingsPage.DATA.title,
+                                subtitle = "备份、恢复和清空学习记录",
+                                onClick = { onOpenPage(SettingsPage.DATA) },
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp, bottom = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "桌面背单词  ${BuildConfig.VERSION_NAME.substringBefore("-")}",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
+                    SettingsPage.APPEARANCE -> {
+                        SettingsGroupCard(title = "界面模式与悬浮条配色") {
+                            SegmentedRow(
+                                options = listOf(
+                                    ThemeMode.SYSTEM to "跟随系统",
+                                    ThemeMode.LIGHT to "浅色",
+                                    ThemeMode.DARK to "深色",
+                                ),
+                                selected = settings.themeMode,
+                                onSelect = { mode -> update { it.copy(themeMode = mode) } },
+                            )
 
-                    SettingsDivider()
+                            SettingsDivider()
 
-                    MinimalSwitchRow(
-                        title = "锁定悬浮条位置",
-                        checked = settings.lockPosition,
-                        onCheckedChange = { on -> update { it.copy(lockPosition = on) } },
-                    )
-                    MinimalSwitchRow(
-                        title = "横屏自动收边",
-                        checked = settings.autoDockLandscape,
-                        onCheckedChange = { on -> update { it.copy(autoDockLandscape = on) } },
-                    )
-                    MinimalSwitchRow(
-                        title = "开机恢复提醒",
-                        checked = settings.bootReminder,
-                        onCheckedChange = { on -> update { it.copy(bootReminder = on) } },
-                    )
-                }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                ThemePreset.entries.forEach { preset ->
+                                    val pal = ThemePalette.resolve(preset, context)
+                                    val selected = settings.themePreset == preset
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .bounceClickable(pressedScale = 0.92f) {
+                                                update { it.copy(themePreset = preset) }
+                                            }
+                                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(Brush.linearGradient(listOf(pal.start, pal.end)))
+                                                .then(
+                                                    if (selected) {
+                                                        Modifier.border(
+                                                            2.5.dp,
+                                                            MaterialTheme.colorScheme.onSurface,
+                                                            CircleShape,
+                                                        )
+                                                    } else {
+                                                        Modifier
+                                                    },
+                                                ),
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = pal.label,
+                                            fontSize = 10.sp,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        )
+                                    }
+                                }
+                            }
 
-                // Card 4: 数据与关于
-                SettingsGroupCard(title = "数据与关于") {
-                    SettingsActionRow(
-                        icon = Icons.Rounded.Upload,
-                        title = "导出完整备份",
-                        onClick = {
-                            exportBackupLauncher.launch("wordbar-backup-${LocalDate.now()}.json")
-                        },
-                    )
-                    SettingsDivider()
-                    SettingsActionRow(
-                        icon = Icons.Rounded.Download,
-                        title = "导入恢复备份",
-                        onClick = {
-                            importBackupLauncher.launch(arrayOf("application/json", "*/*"))
-                        },
-                    )
-                    SettingsDivider()
-                    SettingsActionRow(
-                        icon = Icons.Rounded.DeleteOutline,
-                        title = "清空学习记录",
-                        tint = MaterialTheme.colorScheme.error,
-                        onClick = { showResetDialog = true },
-                    )
-                }
+                            FloatingBarContent(
+                                snapshot = snapshot.copy(toastMessage = null),
+                                settings = settings,
+                                isExpanded = false,
+                                isScreenInteractive = false,
+                                autoAdvance = false,
+                                onTapBar = { container.coordinator.speakCurrent() },
+                                onLongPressBar = {},
+                                onSwipeNext = {},
+                                onSwipePrev = {},
+                                onDragStart = { Pair(0, 0) },
+                                onDragTo = { _, _ -> },
+                                onDragEnd = {},
+                                onTogglePause = {},
+                                onNext = {},
+                                onSpeak = { container.coordinator.speakCurrent() },
+                                onToggleFavorite = {},
+                                onToastConsumed = {},
+                            )
+                        }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp, bottom = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "WordBar Android v${BuildConfig.VERSION_NAME}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                        SettingsGroupCard(title = "悬浮条外观") {
+                            SliderRow(
+                                label = "字号",
+                                value = settings.fontSizeSp.toFloat(),
+                                range = 12f..22f,
+                                formatValue = { "${it.roundToInt()} sp" },
+                                onChange = { v -> update { it.copy(fontSizeSp = v.roundToInt()) } },
+                            )
+                            SliderRow(
+                                label = "透明度",
+                                value = settings.barOpacity,
+                                range = 0.50f..1.00f,
+                                formatValue = { "${(it * 100).roundToInt()}%" },
+                                onChange = { v -> update { it.copy(barOpacity = v) } },
+                            )
+                            SliderRow(
+                                label = "宽度",
+                                value = settings.barWidthFraction,
+                                range = 0.60f..0.98f,
+                                formatValue = { "${(it * 100).roundToInt()}%" },
+                                onChange = { v -> update { it.copy(barWidthFraction = v) } },
+                            )
+                        }
+                    }
+                    SettingsPage.PLAYBACK -> {
+                        SettingsGroupCard(title = "切词方式") {
+                            SegmentedRow(
+                                options = listOf(
+                                    DisplayMode.SCROLL to "跑马灯滚动",
+                                    DisplayMode.FLASH to "定时静止",
+                                ),
+                                selected = settings.displayMode,
+                                onSelect = { mode -> update { it.copy(displayMode = mode) } },
+                            )
+
+                            if (settings.displayMode == DisplayMode.SCROLL) {
+                                SliderRow(
+                                    label = "滚动速度",
+                                    value = settings.scrollSpeedDp.toFloat(),
+                                    range = 20f..140f,
+                                    formatValue = { "${it.roundToInt()} dp/s" },
+                                    onChange = { v -> update { it.copy(scrollSpeedDp = v.roundToInt()) } },
+                                )
+                            } else {
+                                SliderRow(
+                                    label = "停留秒数",
+                                    value = settings.staySec.toFloat(),
+                                    range = 2f..60f,
+                                    formatValue = { "${it.roundToInt()} 秒" },
+                                    onChange = { v -> update { it.copy(staySec = v.roundToInt()) } },
+                                )
+                            }
+
+                            SegmentedRow(
+                                options = listOf(
+                                    PlayOrder.RAND to "随机乱序",
+                                    PlayOrder.SEQ to "词书顺序",
+                                ),
+                                selected = settings.playOrder,
+                                onSelect = { order -> update { it.copy(playOrder = order) } },
+                            )
+
+                            MinimalSwitchRow(
+                                title = "自测遮义",
+                                checked = settings.hideTrans,
+                                onCheckedChange = { on -> update { it.copy(hideTrans = on) } },
+                            )
+                        }
+                        SettingsGroupCard(title = "位置与手势") {
+                            MinimalSwitchRow(
+                                title = "锁定悬浮条位置",
+                                checked = settings.lockPosition,
+                                onCheckedChange = { on -> update { it.copy(lockPosition = on) } },
+                            )
+                            MinimalSwitchRow(
+                                title = "横屏自动收边",
+                                checked = settings.autoDockLandscape,
+                                onCheckedChange = { on -> update { it.copy(autoDockLandscape = on) } },
+                            )
+                            SettingsDivider()
+                            SettingsHint("轻点单词查看详情，左右滑动切换单词。")
+                            SettingsHint("长按单词，在快捷菜单中选择「关闭悬浮条」。")
+                        }
+                    }
+                    SettingsPage.SPEECH -> {
+                        SettingsGroupCard(title = "英文语音") {
+                            val speechLabel = when (ttsState) {
+                                TtsAvailability.READY -> "英文语音已就绪"
+                                TtsAvailability.INITIALIZING -> "正在检测语音服务…"
+                                TtsAvailability.MISSING_ENGLISH_VOICE -> "请在语音服务中下载英文语音包"
+                                TtsAvailability.UNAVAILABLE -> "请安装或启用支持英文的语音服务"
+                            }
+                            Text(
+                                text = speechLabel,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (ttsState == TtsAvailability.READY) {
+                                    CompactActionPill(
+                                        label = "试听",
+                                        icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                                        onClick = {
+                                            if (settings.hidePron) {
+                                                Toast.makeText(context, "请先关闭静音", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                container.coordinator.speakText(snapshot.currentWord?.word ?: "resilient")
+                                            }
+                                        },
+                                    )
+                                } else if (ttsState != TtsAvailability.INITIALIZING) {
+                                    CompactActionPill(label = "重新检测", onClick = container.speechEngine::recheckAvailability)
+                                }
+                                val install = ttsState == TtsAvailability.MISSING_ENGLISH_VOICE
+                                CompactActionPill(
+                                    label = if (install) "安装英文语音" else "系统语音设置",
+                                    onClick = { showSpeechHelp = !PermissionHelper.openSpeechSettings(context, install) },
+                                )
+                            }
+                            if (showSpeechHelp || ttsState == TtsAvailability.UNAVAILABLE ||
+                                ttsState == TtsAvailability.MISSING_ENGLISH_VOICE
+                            ) {
+                                SettingsHint("在系统设置中搜索「文字转语音」，选择语音引擎并下载英语数据。若没有可选引擎，请先从应用商店安装。")
+                            }
+                        }
+                        SettingsGroupCard(title = "朗读偏好") {
+                            SegmentedRow(
+                                options = listOf(
+                                    Accent.US to "美音",
+                                    Accent.UK to "英音",
+                                ),
+                                selected = settings.accent,
+                                onSelect = { acc -> update { it.copy(accent = acc) } },
+                            )
+
+                            SliderRow(
+                                label = "语速",
+                                value = settings.speechRate,
+                                range = 0.60f..1.40f,
+                                formatValue = { String.format(Locale.US, "%.2fx", it) },
+                                onChange = { v -> update { it.copy(speechRate = (v * 20f).roundToInt() / 20f) } },
+                            )
+
+                            MinimalSwitchRow(
+                                title = "切词自动发音",
+                                checked = settings.autoSpeak,
+                                onCheckedChange = { on -> update { it.copy(autoSpeak = on) } },
+                            )
+                            MinimalSwitchRow(
+                                title = "单击朗读",
+                                checked = settings.tapToSpeak,
+                                onCheckedChange = { on -> update { it.copy(tapToSpeak = on) } },
+                            )
+                            MinimalSwitchRow(
+                                title = "压低背景音",
+                                checked = settings.duckAudio,
+                                onCheckedChange = { on -> update { it.copy(duckAudio = on) } },
+                            )
+                            MinimalSwitchRow(
+                                title = "静音并隐藏音标",
+                                checked = settings.hidePron,
+                                onCheckedChange = { on -> update { it.copy(hidePron = on) } },
+                            )
+                        }
+                    }
+                    SettingsPage.SYSTEM -> {
+                        SettingsGroupCard(title = "桌面与后台运行") {
+                            if (onPinWidgetClick != null) {
+                                SettingsActionRow(
+                                    icon = Icons.Rounded.Widgets,
+                                    title = "添加桌面小组件",
+                                    onClick = onPinWidgetClick,
+                                )
+                                SettingsDivider()
+                            }
+
+                            PermissionStatusRow(
+                                title = "悬浮窗权限",
+                                granted = permStatus.overlayGranted,
+                                grantedLabel = "已开启",
+                                pendingLabel = "去开启",
+                                onClick = { launchSystemIntent(PermissionHelper.overlaySettingsIntent(context)) },
+                            )
+                            PermissionStatusRow(
+                                title = "通知权限",
+                                granted = permStatus.notificationGranted,
+                                grantedLabel = "已开启",
+                                pendingLabel = "去开启",
+                                onClick = { launchSystemIntent(PermissionHelper.notificationSettingsIntent(context)) },
+                            )
+                            PermissionStatusRow(
+                                title = "电池优化",
+                                granted = permStatus.batteryOptimizationIgnored,
+                                grantedLabel = "不受限制",
+                                pendingLabel = "去设置",
+                                onClick = { launchSystemIntent(PermissionHelper.batteryOptimizationSettingsIntent()) },
+                            )
+
+                            SettingsHint("如果悬浮条经常消失，可在系统设置中允许应用在后台运行。")
+                            SettingsDivider()
+                            MinimalSwitchRow(
+                                title = "开机恢复提醒",
+                                checked = settings.bootReminder,
+                                onCheckedChange = { on -> update { it.copy(bootReminder = on) } },
+                            )
+                        }
+                    }
+                    SettingsPage.DATA -> {
+                        SettingsGroupCard(title = "备份与恢复") {
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Upload,
+                                title = "导出完整备份",
+                                onClick = {
+                                    exportBackupLauncher.launch("wordbar-backup-${LocalDate.now()}.json")
+                                },
+                            )
+                            SettingsDivider()
+                            SettingsActionRow(
+                                icon = Icons.Rounded.Download,
+                                title = "导入恢复备份",
+                                onClick = {
+                                    importBackupLauncher.launch(arrayOf("application/json", "*/*"))
+                                },
+                            )
+                            SettingsDivider()
+                            SettingsActionRow(
+                                icon = Icons.Rounded.DeleteOutline,
+                                title = "清空学习记录",
+                                tint = MaterialTheme.colorScheme.error,
+                                onClick = { showResetDialog = true },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -887,12 +856,22 @@ fun SettingsScreen(
 }
 
 @Composable
+private fun SettingsHint(text: String) {
+    Text(
+        text = text,
+        fontSize = 13.sp,
+        lineHeight = 20.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
 private fun SettingsGroupCard(
-    title: String,
+    title: String? = null,
     content: @Composable () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
+        if (title != null) Text(
             text = title,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
@@ -969,39 +948,6 @@ private fun <T> SegmentedRow(
 }
 
 @Composable
-private fun ButtonToggleChip(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val bg = if (selected) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    val fg = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .bounceClickable(pressedScale = 0.94f, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = fg,
-        )
-    }
-}
-
-@Composable
 private fun CompactActionPill(
     label: String,
     icon: ImageVector? = null,
@@ -1012,6 +958,7 @@ private fun CompactActionPill(
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.primaryContainer)
             .bounceClickable(pressedScale = 0.94f, onClick = onClick)
+            .heightIn(min = 48.dp)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1141,6 +1088,7 @@ private fun PermissionStatusRow(
 private fun SettingsActionRow(
     icon: ImageVector,
     title: String,
+    subtitle: String? = null,
     tint: Color = MaterialTheme.colorScheme.onSurface,
     onClick: () -> Unit,
 ) {
@@ -1149,23 +1097,21 @@ private fun SettingsActionRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .bounceClickable(pressedScale = 0.985f, onClick = onClick)
-            .padding(vertical = 6.dp),
+            .heightIn(min = 48.dp)
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = tint,
+            tint = if (subtitle == null) tint else MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(20.dp),
         )
         Spacer(modifier = Modifier.width(12.dp))
-        Text(
-            text = title,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            color = tint,
-            modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(text = title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = tint)
+            if (subtitle != null) SettingsHint(subtitle)
+        }
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,

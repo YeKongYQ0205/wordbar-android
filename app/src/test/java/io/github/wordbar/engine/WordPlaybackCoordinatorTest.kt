@@ -342,7 +342,7 @@ class WordPlaybackCoordinatorTest {
         assertTrue(favOn)
         assertTrue(fixture.coordinator.snapshot.value.isCurrentFavorite)
         assertTrue(fixture.repo.isWordInDefaultVocab("alpha"))
-        assertEquals("已加入生词本 ★", fixture.coordinator.snapshot.value.toastMessage)
+        assertNull(fixture.coordinator.snapshot.value.toastMessage)
         assertEquals(0, fixture.coordinator.snapshot.value.activeBookLearnedCount)
         assertEquals(0, fixture.coordinator.snapshot.value.todayLearned)
         assertNull(fixture.repo.getProgress("alpha"))
@@ -351,7 +351,7 @@ class WordPlaybackCoordinatorTest {
         assertFalse(favOff)
         assertFalse(fixture.coordinator.snapshot.value.isCurrentFavorite)
         assertFalse(fixture.repo.isWordInDefaultVocab("alpha"))
-        assertEquals("已移出生词本", fixture.coordinator.snapshot.value.toastMessage)
+        assertNull(fixture.coordinator.snapshot.value.toastMessage)
         assertEquals(0, fixture.coordinator.snapshot.value.activeBookLearnedCount)
         assertEquals(0, fixture.coordinator.snapshot.value.todayLearned)
     }
@@ -391,9 +391,11 @@ class WordPlaybackCoordinatorTest {
         assertTrue(fixture.coordinator.snapshot.value.isOverlayRunning)
         assertNull(fixture.coordinator.snapshot.value.toastMessage)
 
-        // Any active overlay toast must also clear when overlay stops
+        // Favorite feedback stays on the star, including after the overlay restarts.
         assertTrue(fixture.coordinator.toggleFavorite("gamma"))
-        assertEquals("已加入生词本 ★", fixture.coordinator.snapshot.value.toastMessage)
+        assertNull(fixture.coordinator.snapshot.value.toastMessage)
+        fixture.coordinator.jumpToWord(gamma)
+        assertEquals("已定位到 gamma", fixture.coordinator.snapshot.value.toastMessage)
         fixture.coordinator.setOverlayRunning(false)
         assertFalse(fixture.coordinator.snapshot.value.isOverlayRunning)
         assertNull(fixture.coordinator.snapshot.value.toastMessage)

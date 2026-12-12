@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.wordbar.model.Accent
+import io.github.wordbar.data.WordRepository
 import io.github.wordbar.model.BarButtons
 import io.github.wordbar.model.DisplayMode
 import io.github.wordbar.model.DisplaySettings
@@ -53,11 +54,12 @@ class DataStoreSettingsRepository(
         if (cursorPrefs.contains(CURSOR_KEY_LAST_WORD_ID)) {
             return cursorPrefs.getLong(CURSOR_KEY_LAST_WORD_ID, -1L)
         }
-        val legacy = dataStore.data.first()[KEY_LAST_WORD_ID] ?: -1L
-        if (legacy > 0L) {
-            cursorPrefs.edit().putLong(CURSOR_KEY_LAST_WORD_ID, legacy).apply()
-        }
-        return legacy
+        // Built-in IDs change with the catalog. Only custom IDs survive a catalog replacement.
+        val legacy = cursorPrefs.getLong("last_word_id", Long.MIN_VALUE)
+            .takeUnless { it == Long.MIN_VALUE } ?: dataStore.data.first()[KEY_LAST_WORD_ID] ?: -1L
+        val restored = legacy.takeIf { it >= WordRepository.CUSTOM_ID_OFFSET } ?: -1L
+        saveLastWordId(restored)
+        return restored
     }
 
     override suspend fun saveLastWordId(wordId: Long) {
@@ -79,7 +81,7 @@ class DataStoreSettingsRepository(
     }
 
     companion object {
-        private const val CURSOR_KEY_LAST_WORD_ID = "last_word_id"
+        private const val CURSOR_KEY_LAST_WORD_ID = "last_word_id_catalog_v2"
         private val KEY_DICT = stringPreferencesKey("dict_key")
         private val KEY_MODE = stringPreferencesKey("display_mode")
         private val KEY_STAY_SEC = intPreferencesKey("stay_sec")

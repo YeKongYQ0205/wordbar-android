@@ -4,6 +4,7 @@ import io.github.wordbar.model.ThemeMode
 import io.github.wordbar.model.WordbookIds
 import io.github.wordbar.ui.navigation.AppRoutes
 import io.github.wordbar.ui.navigation.MainTab
+import io.github.wordbar.ui.settings.SettingsPage
 import io.github.wordbar.ui.theme.resolveDarkTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -63,6 +64,14 @@ class ThemeAndRoutesTest {
             assertFalse("Segment must not contain raw '/' for $bookId: $encodedSegment", encodedSegment.contains('/'))
             assertEquals(bookId, AppRoutes.decodeRouteArg(encodedSegment))
         }
+    }
+
+    @Test
+    fun settingsShortcutsAndSectionsHaveDistinctDestinations() {
+        assertEquals(AppRoutes.SETTINGS, AppRoutes.settingsPage(SettingsPage.INDEX))
+        val routes = SettingsPage.entries.map(AppRoutes::settingsPage)
+        assertEquals(routes.size, routes.toSet().size)
+        assertTrue(routes.contains("settings/speech"))
     }
 
     @Test

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -76,6 +75,7 @@ fun WordDetailCard(
             .shadow(12.dp, RoundedCornerShape(16.dp), clip = false)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xF51E222C))
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         // Header row: word + copy + mastery badge + index
@@ -137,9 +137,7 @@ fun WordDetailCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 200.dp)
-                .padding(top = 10.dp)
-                .verticalScroll(rememberScrollState()),
+                .padding(top = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             for (tr in word.trans) {

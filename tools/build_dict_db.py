@@ -22,6 +22,8 @@ from typing import Any
 TAG_RE = re.compile(r"<[^>]+>")
 
 SCHEMA_SQL = """
+PRAGMA user_version=2;
+
 CREATE TABLE dict_books (
     dict_key TEXT NOT NULL,
     name TEXT NOT NULL,

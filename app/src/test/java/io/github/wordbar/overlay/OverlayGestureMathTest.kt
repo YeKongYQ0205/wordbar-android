@@ -120,23 +120,17 @@ class OverlayGestureMathTest {
     }
 
     @Test
+    fun shortScreenExpandsIntoLargerSpaceEvenWhenNeitherSideFitsFullCard() {
+        val space = OverlayGeometry.panelSpace(100, 96, 40, 640)
+        assertFalse(space.above)
+        assertEquals(444, space.heightPx)
+    }
+
+    @Test
     fun cardExpandsUpwardWhenBarNearBottom() {
-        assertFalse(
-            OverlayGeometry.shouldExpandUpward(
-                barTopY = 200,
-                barHeight = 120,
-                estimatedCardHeight = 760,
-                safeBottom = 2280,
-            ),
-        )
-        assertTrue(
-            OverlayGeometry.shouldExpandUpward(
-                barTopY = 1700,
-                barHeight = 120,
-                estimatedCardHeight = 760,
-                safeBottom = 2280,
-            ),
-        )
+        val space = OverlayGeometry.panelSpace(1700, 120, 80, 2280)
+        assertTrue(space.above)
+        assertEquals(1620, space.heightPx)
     }
 
     @Test

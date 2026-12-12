@@ -6,15 +6,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import io.github.wordbar.overlay.OverlayGeometry
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -32,7 +36,9 @@ fun OverlayRoot(
     settings: DisplaySettings,
     mode: OverlayDisplayMode,
     dockSide: DockSide,
-    expandUpward: Boolean,
+    panelSpace: OverlayGeometry.PanelSpace,
+    onBarMeasured: (Int) -> Unit,
+    onClose: () -> Unit,
     isScreenInteractive: Boolean,
     onTapBar: () -> Unit,
     onLongPressBar: () -> Unit,
@@ -74,54 +80,45 @@ fun OverlayRoot(
     val isExpanded = mode == OverlayDisplayMode.EXPANDED
     val isQuickMenu = mode == OverlayDisplayMode.QUICK_MENU
 
+    val maxHeight = with(LocalDensity.current) { panelSpace.heightPx.toDp() }
+    val panel: @Composable () -> Unit = {
+        if (isExpanded || isQuickMenu) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = maxHeight)
+                    .padding(top = if (panelSpace.above) 0.dp else 8.dp, bottom = if (panelSpace.above) 8.dp else 0.dp),
+            ) {
+                if (isExpanded) {
+                    WordDetailCard(
+                        snapshot = snapshot,
+                        settings = settings,
+                        onSpeak = onSpeak,
+                        onSpeakText = onSpeakText,
+                        onPrev = onPrev,
+                        onNext = onNext,
+                        onToggleFavorite = onToggleFavorite,
+                        onOpenSettings = onOpenSettings,
+                    )
+                } else {
+                    QuickActionRow(
+                        isPaused = snapshot.isPaused,
+                        displayMode = settings.displayMode,
+                        hideTrans = settings.hideTrans,
+                        lockPosition = settings.lockPosition,
+                        onTogglePause = { onTogglePause(); onDismissQuickMenu() },
+                        onSwitchMode = { onSwitchDisplayMode(); onDismissQuickMenu() },
+                        onToggleHideTrans = { onToggleHideTrans(); onDismissQuickMenu() },
+                        onToggleLock = { onToggleLockPosition(); onDismissQuickMenu() },
+                        onDock = onDockToEdge,
+                        onSettings = onOpenSettings,
+                        onClose = onClose,
+                    )
+                }
+            }
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
-        if (isExpanded && expandUpward) {
-            WordDetailCard(
-                snapshot = snapshot,
-                settings = settings,
-                onSpeak = { accent -> onSpeak(accent) },
-                onSpeakText = onSpeakText,
-                onPrev = onPrev,
-                onNext = onNext,
-                onToggleFavorite = onToggleFavorite,
-                onOpenSettings = onOpenSettings,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-
-        if (isQuickMenu && expandUpward) {
-            QuickActionRow(
-                isPaused = snapshot.isPaused,
-                displayMode = settings.displayMode,
-                hideTrans = settings.hideTrans,
-                lockPosition = settings.lockPosition,
-                onTogglePause = {
-                    onTogglePause()
-                    onDismissQuickMenu()
-                },
-                onSwitchMode = {
-                    onSwitchDisplayMode()
-                    onDismissQuickMenu()
-                },
-                onToggleHideTrans = {
-                    onToggleHideTrans()
-                    onDismissQuickMenu()
-                },
-                onToggleLock = {
-                    onToggleLockPosition()
-                    onDismissQuickMenu()
-                },
-                onDock = {
-                    onDismissQuickMenu()
-                    onDockToEdge()
-                },
-                onSettings = {
-                    onDismissQuickMenu()
-                    onOpenSettings()
-                },
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-        }
+        if (panelSpace.above) panel()
 
         FloatingBarContent(
             snapshot = snapshot,
@@ -138,63 +135,15 @@ fun OverlayRoot(
             onReadRawTouch = onReadRawTouch,
             onDragTo = onDragTo,
             onDragEnd = onDragEnd,
-            onPrev = onPrev,
+            modifier = Modifier.onSizeChanged { onBarMeasured(it.height) },
             onTogglePause = onTogglePause,
             onNext = onNext,
             onSpeak = { onSpeak(null) },
             onToggleFavorite = onToggleFavorite,
-            onOpenSettings = onOpenSettings,
-            onDockToEdge = onDockToEdge,
             onToastConsumed = onToastConsumed,
         )
 
-        if (isQuickMenu && !expandUpward) {
-            Spacer(modifier = Modifier.height(6.dp))
-            QuickActionRow(
-                isPaused = snapshot.isPaused,
-                displayMode = settings.displayMode,
-                hideTrans = settings.hideTrans,
-                lockPosition = settings.lockPosition,
-                onTogglePause = {
-                    onTogglePause()
-                    onDismissQuickMenu()
-                },
-                onSwitchMode = {
-                    onSwitchDisplayMode()
-                    onDismissQuickMenu()
-                },
-                onToggleHideTrans = {
-                    onToggleHideTrans()
-                    onDismissQuickMenu()
-                },
-                onToggleLock = {
-                    onToggleLockPosition()
-                    onDismissQuickMenu()
-                },
-                onDock = {
-                    onDismissQuickMenu()
-                    onDockToEdge()
-                },
-                onSettings = {
-                    onDismissQuickMenu()
-                    onOpenSettings()
-                },
-            )
-        }
-
-        if (isExpanded && !expandUpward) {
-            Spacer(modifier = Modifier.height(8.dp))
-            WordDetailCard(
-                snapshot = snapshot,
-                settings = settings,
-                onSpeak = { accent -> onSpeak(accent) },
-                onSpeakText = onSpeakText,
-                onPrev = onPrev,
-                onNext = onNext,
-                onToggleFavorite = onToggleFavorite,
-                onOpenSettings = onOpenSettings,
-            )
-        }
+        if (!panelSpace.above) panel()
     }
 }
 
@@ -211,16 +160,19 @@ private fun QuickActionRow(
     onToggleLock: () -> Unit,
     onDock: () -> Unit,
     onSettings: () -> Unit,
+    onClose: () -> Unit,
 ) {
     FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xEE1E222C))
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 8.dp, vertical = 7.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        QuickChip("关闭悬浮条", onClose)
         QuickChip(if (isPaused) "继续" else "暂停", onTogglePause)
         QuickChip(if (displayMode == DisplayMode.SCROLL) "切定时" else "切滚动", onSwitchMode)
         QuickChip(if (hideTrans) "显释义" else "遮释义", onToggleHideTrans)

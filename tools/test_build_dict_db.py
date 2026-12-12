@@ -85,6 +85,7 @@ class BuildDictDbTest(unittest.TestCase):
 
             conn = sqlite3.connect(out_db)
             try:
+                self.assertEqual(conn.execute("PRAGMA user_version").fetchone(), (2,))
                 books = conn.execute(
                     "SELECT dict_key, name, word_count, sort_order FROM dict_books ORDER BY sort_order"
                 ).fetchall()

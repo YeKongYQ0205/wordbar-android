@@ -267,17 +267,7 @@ class DefaultWordPlaybackCoordinator(
         val isFav = repository.toggleDefaultFavorite(key)
         val cur = _snapshot.value.currentWord
         if (cur != null && cur.wordLower == key) {
-            _snapshot.update { prev ->
-                val msg = if (prev.isOverlayRunning) {
-                    if (isFav) "已加入生词本 ★" else "已移出生词本"
-                } else {
-                    null
-                }
-                prev.copy(
-                    isCurrentFavorite = isFav,
-                    toastMessage = msg,
-                )
-            }
+            _snapshot.update { it.copy(isCurrentFavorite = isFav) }
         }
         widgetSyncBridge.requestSync(urgent = true)
         isFav
@@ -346,7 +336,7 @@ class DefaultWordPlaybackCoordinator(
                 return
             }
             TtsAvailability.UNAVAILABLE -> {
-                _snapshot.update { it.copy(toastMessage = "当前设备暂不支持系统语音引擎") }
+                _snapshot.update { it.copy(toastMessage = "请在发音设置中启用语音服务") }
                 return
             }
             TtsAvailability.INITIALIZING, TtsAvailability.READY -> Unit

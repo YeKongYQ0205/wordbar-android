@@ -8,25 +8,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Dock
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
@@ -92,12 +84,9 @@ fun FloatingBarContent(
     onDragStart: () -> Pair<Int, Int>,
     onDragTo: (Int, Int) -> Unit,
     onDragEnd: () -> Unit,
-    onPrev: () -> Unit,
     onTogglePause: () -> Unit,
     onNext: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onDockToEdge: () -> Unit,
     onToastConsumed: () -> Unit,
     modifier: Modifier = Modifier,
     onReadRawTouch: (() -> Pair<Float, Float>)? = null,
@@ -174,14 +163,7 @@ fun FloatingBarContent(
     }
 
     val swipeThresholdPx = with(density) { 48.dp.toPx() }
-    val handleWidthPx = with(density) { 42.dp.toPx() }
-    val barHeightDp = (settings.fontSizeSp * 2.1f + 13f).coerceIn(44f, 62f).dp
-
-    val progressFraction = if (snapshot.activeBookTotalCount > 0) {
-        (snapshot.activeBookLearnedCount.toFloat() / snapshot.activeBookTotalCount.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
+    val barHeightDp = (settings.fontSizeSp * 2.1f + 13f).coerceIn(48f, 62f).dp
 
     Box(
         modifier = modifier
@@ -195,10 +177,10 @@ fun FloatingBarContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                .padding(start = 6.dp, end = 6.dp),
+                .padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Draggable/tappable logo + text region (uses absolute screen coords for zero-drift dragging)
+            // Draggable/tappable text region (uses absolute screen coords for zero-drift dragging)
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -220,7 +202,6 @@ fun FloatingBarContent(
                             val (downRawX, downRawY) = readRaw(down.position.x, down.position.y)
                             val (startWinX, startWinY) = latestOnDragStart()
                             val downTime = System.currentTimeMillis()
-                            val startedOnHandle = down.position.x <= handleWidthPx
                             var dragging = false
                             var longPressed = false
                             var lastRawDx = 0f
@@ -295,7 +276,7 @@ fun FloatingBarContent(
                                                 dyPx = rawDy,
                                                 elapsedMs = elapsed,
                                                 touchSlopPx = touchSlop,
-                                                startedOnHandle = startedOnHandle,
+                                                startedOnHandle = false,
                                                 lockPosition = latestLockPosition,
                                             )
                                         ) {
@@ -321,32 +302,6 @@ fun FloatingBarContent(
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (settings.lockPosition) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = "已锁定位置",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    } else {
-                        Text(
-                            text = "Aa",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -441,59 +396,17 @@ fun FloatingBarContent(
                 }
             }
 
-            val btns = settings.barButtons
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(1.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (btns.showPrev) {
-                    BarIconButton(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "上一个", onClick = onPrev)
-                }
-                if (btns.showPause) {
-                    BarIconButton(
-                        icon = if (snapshot.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                        desc = if (snapshot.isPaused) "继续" else "暂停",
-                        onClick = onTogglePause,
-                    )
-                }
-                if (btns.showNext) {
-                    BarIconButton(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "下一个", onClick = onNext)
-                }
-                if (btns.showSpeak && !settings.hidePron && onSpeak != null) {
-                    BarIconButton(Icons.AutoMirrored.Rounded.VolumeUp, "朗读", onClick = onSpeak)
-                }
-                if (btns.showFavorite) {
-                    val isFav = snapshot.isCurrentFavorite
-                    BarIconButton(
-                        icon = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                        desc = if (isFav) "已收藏" else "收藏",
-                        tint = if (isFav) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.85f),
-                        onClick = onToggleFavorite,
-                    )
-                }
-                if (btns.showSettings) {
-                    BarIconButton(Icons.Rounded.Settings, "设置", onClick = onOpenSettings)
-                }
-                if (btns.showDock) {
-                    BarIconButton(Icons.Rounded.Dock, "收边隐藏", onClick = onDockToEdge)
-                }
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 2.dp)
-                .height(2.dp)
-                .clip(RoundedCornerShape(1.dp))
-                .background(Color.White.copy(alpha = 0.20f)),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progressFraction)
-                    .fillMaxHeight()
-                    .background(Color.White.copy(alpha = 0.88f)),
+            BarIconButton(
+                icon = if (snapshot.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                desc = if (snapshot.isPaused) "继续" else "暂停",
+                onClick = onTogglePause,
+            )
+            val isFav = snapshot.isCurrentFavorite
+            BarIconButton(
+                icon = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                desc = if (isFav) "取消收藏" else "收藏",
+                tint = if (isFav) Color(0xFFFFD54F) else Color.White,
+                onClick = onToggleFavorite,
             )
         }
     }
@@ -573,7 +486,7 @@ private fun MarqueeWordText(
             }
             layout(constraints.maxWidth, placeable.height) {
                 placeable.placeWithLayer(0, 0) {
-                    translationX = if (offsetPx.isNaN()) 0f else offsetPx
+                    translationX = if (!running || offsetPx.isNaN()) 0f else offsetPx
                 }
             }
         }
@@ -665,11 +578,11 @@ private fun BarIconButton(
 ) {
     Box(
         modifier = Modifier
-            .size(30.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(bounded = false, radius = 15.dp, color = Color.White),
+                indication = ripple(bounded = false, radius = 20.dp, color = Color.White),
                 onClick = onClick,
             ),
         contentAlignment = Alignment.Center,
@@ -678,7 +591,7 @@ private fun BarIconButton(
             imageVector = icon,
             contentDescription = desc,
             tint = tint,
-            modifier = Modifier.size(17.dp),
+            modifier = Modifier.size(22.dp),
         )
     }
 }
